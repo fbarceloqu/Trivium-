@@ -171,6 +171,27 @@ async function sendParentControl(action) {
 }
 $("unlock-child-btn").addEventListener("click", () => sendParentControl("UNLOCK_TODAY"));
 $("lock-child-btn").addEventListener("click", () => sendParentControl("LOCK_TODAY"));
+// Tras reinstalar Trivium la tablet tiene otra identidad anónima y las reglas
+// rechazan su progreso (solo escribe la tablet ligada: deviceUid). Esto deja el
+// perfil sin tablet ligada para que la primera que lo abra se ligue de nuevo.
+// Solo el padre puede hacerlo (las reglas no dejan a una tablet cambiar el
+// deviceUid de un perfil que ya tiene dueño).
+$("relink-child-btn").addEventListener("click", async () => {
+  if (!selectedChild) return;
+  const name = selectedChild.data.name ?? "este perfil";
+  if (!confirm(`¿Ligar una tablet nueva a ${name}?\n\nÚsalo solo si reinstalaste Trivium. La primera tablet que abra este perfil quedará ligada y la anterior dejará de poder reportar.`)) return;
+  const message = $("parent-control-msg");
+  try {
+    await setDoc(doc(db, "children", selectedChild.id), {
+      deviceUid: "", relinkRequestedAt: serverTimestamp(), updatedAt: serverTimestamp()
+    }, { merge: true });
+    selectedChild.data = { ...selectedChild.data, deviceUid: "" };
+    message.textContent = "Listo: abre Trivium en la tablet (o desbloquéala) y quedará ligada a este perfil.";
+  } catch (err) {
+    console.error(err);
+    message.textContent = "No se pudo liberar el perfil. Revisa tu conexión.";
+  }
+});
 $("archive-child-btn").addEventListener("click", async () => {
   if (!selectedChild) return;
   const name = selectedChild.data.name ?? "este perfil";

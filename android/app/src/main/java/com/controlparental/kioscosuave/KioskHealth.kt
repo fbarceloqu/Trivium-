@@ -65,6 +65,12 @@ object KioskHealth {
             lastReported = status
             lastReportAt = now
             if (!status.armed) Log.w(TAG, "Kiosco DESARMADO: ${status.issues()}")
+            // Primero se (re)liga la tablet a su perfil: las reglas solo dejan
+            // escribir el día a la tablet ligada (deviceUid). Antes esto solo
+            // pasaba al abrirse el kiosco en pantalla, y una tablet recién
+            // reinstalada no reportaba nada hasta que alguien la desbloqueara.
+            // Firestore aplica las escrituras de un cliente en orden.
+            ProgressSync.registerChild(ctx)
             ProgressSync.reportHealth(ctx, status)
         } catch (e: Exception) {
             Log.w(TAG, "No se pudo revisar el estado: ${e.message}")

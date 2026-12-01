@@ -3,6 +3,7 @@ package com.controlparental.kioscosuave
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -59,8 +60,7 @@ class KioskAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         isServiceConnected = true
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imePackages = imm.inputMethodList.map { it.packageName }.toSet()
+        imePackages = keyboardPackages()
         Log.d(TAG, "Watchdog conectado. Teclados excluidos: $imePackages")
         KioskHealth.report(applicationContext, force = true)
     }
@@ -123,6 +123,24 @@ class KioskAccessibilityService : AccessibilityService() {
         Log.w(TAG, "Desafíos incompletos. Rebotando desde $packageName al kiosco.")
         ProgressSync.reportEvasion(ctx, packageName)
         bounceToLauncher(ctx)
+    }
+
+    /**
+     * Teclados que no deben provocar rebote.
+     *
+     * Antes se exentaba a TODA app que trajera un teclado instalado, activado o
+     * no. Snapchat trae uno, así que en la tablet de Gretel el watchdog nunca la
+     * regresaba si abría Snapchat. Ahora solo cuentan los teclados ACTIVADOS y
+     * que no son una app que se abra desde el menú (un teclado de verdad no
+     * tiene ícono; Snapchat sí).
+     */
+    private fun keyboardPackages(): Set<String> {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return imm.enabledInputMethodList.map { it.packageName }.filter { pkg ->
+            launcher.setPackage(pkg)
+            packageManager.queryIntentActivities(launcher, PackageManager.MATCH_DEFAULT_ONLY).isEmpty()
+        }.toSet()
     }
 
     /** Textos y descripciones de la ventana activa (para reconocer la pantalla). */
