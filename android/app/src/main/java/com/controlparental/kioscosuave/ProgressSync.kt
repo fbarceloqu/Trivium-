@@ -314,6 +314,30 @@ object ProgressSync {
     }
 
     /**
+     * Avance EN CURSO de una etapa (cada pocas respuestas), en `days/{hoy}.progress`.
+     * `reportStage` solo se envía al aprobar; con esto el panel ve cuando el niño
+     * lleva muchas respuestas sin lograrlo.
+     */
+    fun reportStageProgress(ctx: Context, stage: String, correct: Int, attempts: Int, recentHits: Int, window: Int) {
+        withAuth {
+            dayDoc(ctx).set(
+                mapOf(
+                    "progress" to mapOf(
+                        stage to mapOf(
+                            "correct" to correct,
+                            "attempts" to attempts,
+                            "recentHits" to recentHits,
+                            "window" to window,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                ),
+                SetOptions.merge()
+            ).addOnFailureListener { Log.w(TAG, "reportStageProgress($stage): ${it.message}") }
+        }
+    }
+
+    /**
      * Estado de las protecciones del kiosco, en el documento del DÍA.
      *
      * Va en `days/{hoy}` y no en la raíz del perfil a propósito: las reglas de

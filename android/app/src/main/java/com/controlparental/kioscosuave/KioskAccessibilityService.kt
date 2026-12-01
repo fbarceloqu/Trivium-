@@ -129,7 +129,7 @@ class KioskAccessibilityService : AccessibilityService() {
      * Teclados que no deben provocar rebote.
      *
      * Antes se exentaba a TODA app que trajera un teclado instalado, activado o
-     * no. Snapchat trae uno, así que en la tablet de Gretel el watchdog nunca la
+     * no. Snapchat trae uno, así que en una de las tablets el watchdog nunca la
      * regresaba si abría Snapchat. Ahora solo cuentan los teclados ACTIVADOS y
      * que no son una app que se abra desde el menú (un teclado de verdad no
      * tiene ícono; Snapchat sí).

@@ -87,7 +87,14 @@ internal object Sec1Estadistica {
 
     fun media(format: ExerciseFormat): MathQuestion {
         val n = listOf(4, 5, 6).random()
-        val data = List(n) { (20..90).random() }
+        val data = List(n) { (20..90).random() }.toMutableList()
+        if (format == ExerciseFormat.INVERSO) {
+            // Se ajusta el último dato para que la media sea exacta. Si no, el
+            // enunciado muestra la media redondeada (61.83) y al despejar sale
+            // 87.98 en vez de 88: correcto, pero confunde.
+            val r = data.sum() % n
+            data[n - 1] = if (data[n - 1] - r >= 20) data[n - 1] - r else data[n - 1] + (n - r)
+        }
         val suma = data.sum()
         val ans = suma.toDouble() / n
 

@@ -284,6 +284,19 @@ async function showChildren() {
     const stat = (s) => (s ? `${s.correct ?? 0}/${s.attempts ?? 0}` : "—");
     const evas = d?.evasions?.count ?? 0;
     const health = kioskHealth(d);
+    // Etapa en curso (la tablet la envía cada 5 respuestas). Se marca como
+    // atorada al pasar de 3 veces lo que pide la etapa sin aprobarla.
+    const stuckChips = ["math", "english"].map((stage) => {
+      const p = d?.progress?.[stage];
+      if (!p || d?.[stage] || !p.attempts) return "";
+      const label = stage === "math" ? "Mate" : "Inglés";
+      const pct = Math.round((p.correct / p.attempts) * 100);
+      const stuck = p.attempts >= 3 * (p.window || 20);
+      const text = stuck
+        ? `⚠️ ${label}: ${p.attempts} respuestas sin aprobar · ${pct}% aciertos · últimas ${p.recentHits}/${p.window}`
+        : `${label} en curso: ${p.attempts} respuestas · últimas ${p.recentHits}/${p.window}`;
+      return `<span class="chip${stuck ? " bad" : ""}">${escapeHtml(text)}</span>`;
+    }).join("");
     // En 1º de primaria la tercera etapa es spelling de la B, no lectura.
     const third = c.grade === "PREESCOLAR"
       ? `Spelling: ${stat(d?.spelling)}`
@@ -303,6 +316,7 @@ async function showChildren() {
         <span class="chip">Inglés: ${escapeHtml(stat(d?.english))}</span>
         <span class="chip">${escapeHtml(third)}</span>
         <span class="chip">${escapeHtml(evas > 0 ? `⚠️ ${evas} intentos de salir` : "Sin evasiones")}</span>
+        ${stuckChips}
       </div>
       <div class="lastseen">Última actividad: ${escapeHtml(fmtDateTime(c.lastSeen))}</div>
       <div class="lastseen">Cuenta autorizada: ${escapeHtml(c.authorizedEmail ?? "Pendiente de configurar")}</div>

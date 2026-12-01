@@ -108,6 +108,13 @@ import com.controlparental.kioscosuave.curriculum.StudySession
 /** Precisión mínima (aciertos ÷ intentos) para aprobar cada etapa. */
 private const val PASS_ACCURACY = 80
 
+/**
+ * Segundos que «Siguiente» tarda en activarse tras un error: el momento de leer
+ * el procedimiento. Sin esto se podían contestar cientos de preguntas al azar
+ * (25 % de aciertos con cuatro opciones) sin leer nunca la explicación.
+ */
+private const val WRONG_WAIT_SECONDS = 4
+
 private enum class Stage { MATH, ENGLISH, READING }
 
 /** Contenido del botón de ayuda 💡 (ejemplo resuelto o guía). */
@@ -555,6 +562,13 @@ private fun MultipleChoiceStage(
     var selected by remember(quiz) { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     var showHelp by remember { mutableStateOf(false) }
+    var waitLeft by remember(quiz) { mutableIntStateOf(0) }
+    LaunchedEffect(quiz, waitLeft) {
+        if (waitLeft > 0) {
+            kotlinx.coroutines.delay(1000)
+            waitLeft--
+        }
+    }
 
     if (stageKey == "math" && confirmSelection) {
         LaunchedEffect(quiz) {
@@ -607,6 +621,13 @@ private fun MultipleChoiceStage(
         val ok = opt == quiz.answer
         result = ok
         history.add(ok)
+        if (!ok) waitLeft = WRONG_WAIT_SECONDS
+        // Avance en curso para el panel: sin esto, el padre solo se enteraba de
+        // la etapa al aprobarla y no veía cuando el niño se atoraba.
+        if (history.size == 1 || history.size % 5 == 0) {
+            val recentNow = history.takeLast(window)
+            ProgressSync.reportStageProgress(ctx, stageKey, history.count { it }, history.size, recentNow.count { it }, window)
+        }
         attemptLog += StageAttempt(
             question = quiz.question,
             selected = opt,
@@ -699,7 +720,7 @@ private fun MultipleChoiceStage(
                 )
             }
             NextButton(result, passed, nextLabel, onNext, confirmSelection,
-                !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length))
+                !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length), wait = waitLeft)
         } else if (m.mode == LayoutMode.TWO_PANE) {
             // El reparto depende del CONTENIDO, no es 50/50 fijo: una pregunta
             // de solo texto no necesita media pantalla, y estirarla dejaba una
@@ -757,7 +778,7 @@ private fun MultipleChoiceStage(
                     ) {
                         AnswerArea(quiz, selected, result, onAnswer)
                     }
-                    NextButton(result, passed, nextLabel, onNext, confirmSelection, !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length))
+                    NextButton(result, passed, nextLabel, onNext, confirmSelection, !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length), wait = waitLeft)
                 }
             }
         } else {
@@ -775,7 +796,7 @@ private fun MultipleChoiceStage(
             )
             Spacer(Modifier.size(m.sectionGap.dp))
             AnswerArea(quiz, selected, result, onAnswer)
-            NextButton(result, passed, nextLabel, onNext, confirmSelection, !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length))
+            NextButton(result, passed, nextLabel, onNext, confirmSelection, !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length), wait = waitLeft)
         }
     }
 }
@@ -1005,7 +1026,9 @@ private fun NextButton(
     nextLabel: String,
     onNext: () -> Unit,
     confirmSelection: Boolean = false,
-    hasSelection: Boolean = false
+    hasSelection: Boolean = false,
+    /** Segundos que faltan para poder seguir tras un error. */
+    wait: Int = 0
 ) {
     val m = LocalMetrics.current
     if (result == null && !confirmSelection) return
@@ -1013,13 +1036,14 @@ private fun NextButton(
     Spacer(Modifier.size(m.itemGap.dp))
     Button(
         onClick = onNext,
-        enabled = result != null || hasSelection,
+        enabled = (result != null && wait == 0) || (result == null && hasSelection),
         shape = RoundedCornerShape(m.corner.dp),
         contentPadding = PaddingValues(vertical = m.buttonVPad.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = m.minTouch.dp)
     ) {
         Text(
             if (result == null) childText("Continuar", "Continue")
+            else if (wait > 0) childText("Lee el procedimiento… $wait", "Read the steps… $wait")
             else if (passed) nextLabel else childText("Siguiente pregunta", "Next question"),
             fontSize = m.buttonLabel.sp,
             maxLines = 1
