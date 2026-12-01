@@ -291,7 +291,8 @@ async function showChildren() {
       if (!p || d?.[stage] || !p.attempts) return "";
       const label = stage === "math" ? "Mate" : "Inglés";
       const pct = Math.round((p.correct / p.attempts) * 100);
-      const stuck = p.attempts >= 3 * (p.window || 20);
+      // Mate pide al menos 20 respuestas: se marca como atorada a partir de 60.
+      const stuck = p.attempts >= Math.max(60, 3 * (p.window || 20));
       const text = stuck
         ? `⚠️ ${label}: ${p.attempts} respuestas sin aprobar · ${pct}% aciertos · últimas ${p.recentHits}/${p.window}`
         : `${label} en curso: ${p.attempts} respuestas · últimas ${p.recentHits}/${p.window}`;

@@ -37,7 +37,9 @@ enum class Difficulty { STARTER, EASY, MEDIUM, HARD }
 data class ChallengeConfig(
     val difficulty: Difficulty,
     val mathWindow: Int,    // ventana de las últimas N respuestas de mate
-    val englishWindow: Int  // ventana de las últimas N respuestas de inglés
+    val englishWindow: Int, // ventana de las últimas N respuestas de inglés
+    /** Respuestas mínimas de Mate en el día, aunque la ventana ya esté al 80%. */
+    val mathMinAnswers: Int = mathWindow
 )
 
 data class ChildProfile(
@@ -46,25 +48,32 @@ data class ChildProfile(
 ) {
     val config: ChallengeConfig
         get() = when (grade) {
-            // Mate e Inglés se duplicaron (decisión del padre, 30-nov-2026):
-            // 20 respuestas por etapa, aprobando con 16 de las últimas 20 (80%).
-            // La lectura de 1º y de secundaria no cambia.
+            // Mate e Inglés se duplicaron (decisión del padre, 30-nov-2026).
+            //
+            // Mate (decisión del padre, 1-dic-2026): se aprueba con 8 de las
+            // ÚLTIMAS 10 y al menos 20 respuestas en el día. Con 16 de 20, una
+            // alumna con ~43 % de acierto aprobaba el 5 % de los días; con
+            // 8 de 10, el 76 %. Se conserva el doble de práctica (mínimo 20).
+            //
+            // Inglés sigue con 16 de las últimas 20. La lectura no cambia.
             GradeLevel.PREESCOLAR -> ChallengeConfig(
                 difficulty = Difficulty.STARTER,
-                mathWindow = 20,   // 16 de las últimas 20 (80%)
-                englishWindow = 20
+                mathWindow = 10,      // 8 de las últimas 10 (80%)
+                englishWindow = 20,
+                mathMinAnswers = 20
             )
             GradeLevel.PRIMARIA -> ChallengeConfig(
                 difficulty = Difficulty.EASY,
-                // La meta sigue siendo 80%: 16 aciertos dentro de las últimas
-                // 20 respuestas. Si falla, la ventana móvil le permite remontar.
-                mathWindow = 20,
-                englishWindow = 20
+                // Si falla, la ventana móvil le permite remontar.
+                mathWindow = 10,
+                englishWindow = 20,
+                mathMinAnswers = 20
             )
             GradeLevel.SECUNDARIA -> ChallengeConfig(
                 difficulty = Difficulty.HARD,
-                mathWindow = 20,  // 16 de las últimas 20 (80%)
-                englishWindow = 10 // antes 5
+                mathWindow = 10,      // 8 de las últimas 10 (80%)
+                englishWindow = 10,   // antes 5
+                mathMinAnswers = 20
             )
         }
 }

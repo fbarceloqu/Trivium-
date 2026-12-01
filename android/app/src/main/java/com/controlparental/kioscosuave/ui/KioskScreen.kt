@@ -329,6 +329,7 @@ fun KioskScreen(
                                 title = "Matemáticas · operaciones y situaciones",
                                 accent = MaterialTheme.colorScheme.primary,
                                 window = config.mathWindow,
+                                minAnswers = config.mathMinAnswers,
                                 nextLabel = "Continuar a Inglés",
                                 stageKey = "math",
                                 // Pizarra para hacer operaciones. En 1º no:
@@ -530,6 +531,8 @@ private fun MultipleChoiceStage(
     window: Int,
     /** Aciertos acumulados necesarios. Por defecto coincide con la ventana. */
     correctTarget: Int = window,
+    /** Respuestas mínimas en el día antes de poder aprobar. */
+    minAnswers: Int = 0,
     /** Si existe, conserva el avance aunque la app se cierre o se gire. */
     progressKey: String? = null,
     nextLabel: String,
@@ -608,7 +611,7 @@ private fun MultipleChoiceStage(
     // En un refuerzo largo se cuentan TODOS los aciertos: fallar no borra los
     // anteriores. La ventana móvil sigue comprobando comprensión reciente para
     // que no se complete adivinando al azar al principio.
-    val passed = totalHits >= correctTarget &&
+    val passed = totalHits >= correctTarget && history.size >= minAnswers &&
         windowCount >= window && windowHits >= requiredCorrect
 
     if (showHelp && quiz.help != null) {
@@ -692,13 +695,13 @@ private fun MultipleChoiceStage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.weight(1f)) {
-                    ProgressIndicator(windowHits, window, totalHits, correctTarget, accent)
+                    ProgressIndicator(windowHits, window, totalHits, correctTarget, accent, history.size, minAnswers)
                 }
                 StageControls(accent, quiz, onScratch) { showHelp = true }
             }
         } else {
             StageBar(title, accent, quiz, onScratch) { showHelp = true }
-            ProgressIndicator(windowHits, window, totalHits, correctTarget, accent)
+            ProgressIndicator(windowHits, window, totalHits, correctTarget, accent, history.size, minAnswers)
         }
         Spacer(Modifier.size(m.sectionGap.dp))
 
@@ -888,11 +891,18 @@ internal fun ProgressIndicator(
     recentTotal: Int,
     accumulatedHits: Int,
     correctTarget: Int,
-    accent: Color
+    accent: Color,
+    /** Respuestas dadas y mínimas del día (0 = sin mínimo). */
+    answered: Int = 0,
+    minAnswers: Int = 0
 ) {
     val m = LocalMetrics.current
     val apagado = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
     val isLongReinforcement = correctTarget > recentTotal
+    // Con mínimo de respuestas, el niño debe ver cuántas le faltan: si no, con
+    // 8 de las últimas 10 bien y menos de 20 contestadas no entendería por qué
+    // no avanza.
+    val minPending = minAnswers > 0 && answered < minAnswers
 
     if (m.level.isPrimary && !isLongReinforcement) {
         Row(
@@ -905,6 +915,14 @@ internal fun ProgressIndicator(
                     Modifier
                         .size((m.statusLine * 0.9f).dp)
                         .background(if (i < recentHits) accent else apagado, CircleShape)
+                )
+            }
+            if (minPending) {
+                Text(
+                    childText("$answered/$minAnswers", "$answered/$minAnswers"),
+                    fontSize = (m.statusLine * 0.9f).sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 1
                 )
             }
         }
@@ -933,7 +951,8 @@ internal fun ProgressIndicator(
             )
             // La meta importa, pero como dato de apoyo, no como titular.
             Text(
-                if (isLongReinforcement) childText("últimas $recentHits/$recentTotal · meta $PASS_ACCURACY%", "last $recentHits/$recentTotal · goal $PASS_ACCURACY%")
+                if (minPending) childText("últimas $recentHits/$recentTotal · $answered/$minAnswers respuestas", "last $recentHits/$recentTotal · $answered/$minAnswers answers")
+                else if (isLongReinforcement) childText("últimas $recentHits/$recentTotal · meta $PASS_ACCURACY%", "last $recentHits/$recentTotal · goal $PASS_ACCURACY%")
                 else childText("meta $PASS_ACCURACY%", "goal $PASS_ACCURACY%"),
                 fontSize = (m.statusLine * 0.9f).sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),

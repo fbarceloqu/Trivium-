@@ -44,14 +44,14 @@ fun main() {
     println("### 1. Cantidad por etapa ###\n")
     for (g in GradeLevel.entries) {
         val c = ChildProfile("x", g).config
-        println("  ${g.label}: Mate ${c.mathWindow} · Inglés ${c.englishWindow}")
+        println("  ${g.label}: Mate ${c.mathWindow} (mínimo ${c.mathMinAnswers}) · Inglés ${c.englishWindow}")
     }
     val pre = ChildProfile("x", GradeLevel.PREESCOLAR).config
     val pri = ChildProfile("x", GradeLevel.PRIMARIA).config
     val sec = ChildProfile("x", GradeLevel.SECUNDARIA).config
-    check(pre.mathWindow == 20 && pre.englishWindow == 20, "1º debe pedir 20 en Mate e Inglés")
-    check(pri.mathWindow == 20 && pri.englishWindow == 20, "primaria debe pedir 20 en Mate e Inglés")
-    check(sec.mathWindow == 20 && sec.englishWindow == 10, "secundaria: Mate 20, Inglés 10 (antes 10 y 5)")
+    // Mate: 8 de las últimas 10 y al menos 20 respuestas (1-dic). Inglés: 20 (secundaria 10).
+    for (c in listOf(pre, pri, sec)) check(c.mathWindow == 10 && c.mathMinAnswers == 20, "Mate: ventana 10 y mínimo 20 respuestas")
+    check(pre.englishWindow == 20 && pri.englishWindow == 20 && sec.englishWindow == 10, "Inglés: 20 (secundaria 10)")
     check((20 * 8 + 9) / 10 == 16 && (10 * 8 + 9) / 10 == 8, "80 %: 16 de 20 y 8 de 10")
 
     // =============================================================
