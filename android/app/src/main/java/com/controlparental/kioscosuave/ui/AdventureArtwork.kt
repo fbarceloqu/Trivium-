@@ -149,7 +149,6 @@ internal fun AdventureBackdrop(modifier: Modifier) {
         val w = size.width
         val h = size.height
         drawRect(Brush.verticalGradient(listOf(Color(0xFFF1F9E9), Color(0xFFE5F0CE), Color(0xFFC7DEAA))))
-        drawCircle(Color(0xFFFFE7A0), w * 0.11f, Offset(w * 0.92f, h * 0.06f))
         val hill = Path().apply {
             moveTo(0f, h * 0.82f); cubicTo(w * 0.3f, h * 0.64f, w * 0.7f, h * 0.91f, w, h * 0.72f)
             lineTo(w, h); lineTo(0f, h); close()

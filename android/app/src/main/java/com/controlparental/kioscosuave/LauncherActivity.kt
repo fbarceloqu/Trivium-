@@ -63,7 +63,9 @@ class LauncherActivity : ComponentActivity() {
             val level = if (ProfileStore.isConfigured(this))
                 Level.forGrade(ProfileStore.getProfile(this).grade)
             else Level.SECONDARY
-            KioscoTheme(level) { Root() }
+            val brightExercises = ProfileStore.isConfigured(this) &&
+                ProfileStore.getProfile(this).grade == GradeLevel.PREESCOLAR
+            KioscoTheme(level, brightExercises = brightExercises) { Root() }
         }
     }
 
@@ -72,6 +74,7 @@ class LauncherActivity : ComponentActivity() {
         refreshTick.intValue++
         // Marca actividad y sincroniza el perfil en la nube (best-effort, offline-safe).
         ProgressSync.registerChild(this)
+        KioskHealth.report(this)
         if (ProfileStore.isConfigured(this)) {
             ProgressSync.startParentControlListener(this) { unlock ->
                 if (unlock) SessionStateMachine.setUnlocked(this) else SessionStateMachine.setLocked(this)

@@ -4,7 +4,7 @@ package com.controlparental.kioscosuave.ui
 fun main() {
     val engine = com.controlparental.kioscosuave.ChallengeEngine
     repeat(300) {
-        for (word in listOf("bee", "cat", "Blue", "butterfly")) {
+        for (word in listOf("bee", "cat", "Blue", "butterfly", "game")) {
             val round = SpellingAdventureRound(word, "How do you spell '$word'?", emptyList(), true)
             check(word !in round.prompt) { "The prompt must not reveal the spelling" }
             check(round.slots(emptyList()) == List(word.length) { "_" })
@@ -38,5 +38,5 @@ fun main() {
     val words = SpellingAdventureRound("cat", "Which word starts with C?", listOf("cat", "dog"), false)
     check(words.speech == "Find a word that starts with see.")
     check("cat" !in words.prompt && "cat" !in words.speech)
-    println("PASS: 1,200 spelling builds (including repeated letters), 300 engine rounds, prompts and corrections.")
+    println("PASS: 1,500 spelling builds (including GAME and repeated letters), 300 engine rounds.")
 }

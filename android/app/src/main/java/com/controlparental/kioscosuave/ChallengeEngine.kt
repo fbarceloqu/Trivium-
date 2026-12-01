@@ -7,7 +7,7 @@ import java.text.Normalizer
 import kotlin.random.Random
 
 /** Ejemplo resuelto (para el botón de ayuda 💡). */
-data class WorkedExample(val title: String, val lines: List<String>)
+data class WorkedExample(val title: String, val lines: List<String>, val ordinalStarPosition: Int? = null)
 
 data class MathQuestion(
     val question: String,
@@ -19,8 +19,16 @@ data class MathQuestion(
     // (preescolar/primaria) todavía no están mapeados a habilidades; en cuanto
     // lo estén, la memoria de la Fase 2 podrá rastrearlos igual.
     val skillId: String? = null,
-    val format: com.controlparental.kioscosuave.curriculum.ExerciseFormat? = null
+    val format: com.controlparental.kioscosuave.curriculum.ExerciseFormat? = null,
+    val comparisonCounts: Pair<Int, Int>? = null,
+    val countingAid: CountingAid? = null
 )
+
+data class CountingAid(val first: Int, val second: Int, val subtract: Boolean) {
+    // Leave spare circles and keep the rows in groups of five.
+    val firstCapacity: Int get() = (first / 5 + 1) * 5
+    val secondCapacity: Int get() = (second / 5 + 1) * 5
+}
 
 data class EnglishExercise(
     val instruction: String,
@@ -376,7 +384,8 @@ object ChallengeEngine {
             Difficulty.STARTER ->
                 listOf(
                     ::countObjects, ::addObjects, ::subObjects, ::whichSumShown,
-                    ::moreOrLess, ::numberSequence, ::patternNext, ::biggerNumber
+                    ::moreOrLess, ::numberSequence, ::patternNext, ::biggerNumber,
+                    ::schoolOperation, ::ordinalPlace
                 )
             Difficulty.EASY ->
                 listOf(::opAddition, ::opSubtraction, ::wordAddition, ::wordSubtraction)
@@ -412,42 +421,6 @@ object ChallengeEngine {
     // el niño practica en inglés (ver starterVocab más arriba).
     private val countEmojis = starterVocab.mapNotNull { it.emoji.takeIf(String::isNotBlank) }.distinct()
 
-    // Use spoken object names rather than relying on TTS to pronounce emoji.
-    private fun comparisonName(emoji: String): String {
-        val word = starterVocab.first { it.emoji == emoji }.word
-        return when (word) {
-            "fish", "sheep", "deer", "shoes", "socks", "glasses", "gloves", "scissors", "blocks", "pants" -> word
-            "mouse" -> "mice"
-            "foot" -> "feet"
-            "tooth" -> "teeth"
-            "leaf" -> "leaves"
-            "wolf" -> "wolves"
-            "milk" -> "glasses of milk"
-            "water" -> "drops of water"
-            "rice" -> "bowls of rice"
-            "bread" -> "loaves of bread"
-            "broccoli" -> "pieces of broccoli"
-            "cheese" -> "pieces of cheese"
-            "red", "blue", "green", "yellow", "black", "white", "purple", "brown" -> "$word squares"
-            "orange color" -> "orange squares"
-            "pink" -> "pink hearts"
-            "sad", "angry", "surprised", "scared", "sleepy" -> "$word faces"
-            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten" -> "number $word symbols"
-            "rain" -> "rain clouds"
-            "snow" -> "snowflakes"
-            "fire" -> "flames"
-            "sea" -> "waves"
-            "basketball" -> "basketballs"
-            "tennis" -> "tennis balls"
-            "potato", "tomato" -> word + "es"
-            else -> when {
-                word.endsWith("y") && word[word.length - 2] !in "aeiou" -> word.dropLast(1) + "ies"
-                word.endsWith("s") || word.endsWith("x") || word.endsWith("ch") || word.endsWith("sh") -> word + "es"
-                else -> word + "s"
-            }
-        }
-    }
-
     // El mismo objeto puede aparecer varias veces DENTRO de una pregunta para
     // que se pueda contar. Entre preguntas, en cambio, se rota para que una
     // sesión no parezca una fila interminable de la misma imagen.
@@ -460,23 +433,25 @@ object ChallengeEngine {
     }
 
     private val EX_COUNT = WorkedExample(
-        "Example: counting",
+        "Ejemplo: contar",
         listOf(
-            "How many are there?  🍎 🍎 🍎",
-            "Point to each one and count:",
+            "¿Cuántos hay?  🍎 🍎 🍎",
+            "Señala cada dibujo y cuenta:",
             "1... 2... 3",
-            "There are 3!"
+            "¡Hay 3!"
         )
     )
 
     private fun countObjects(): MathQuestion {
-        val n = Random.nextInt(2, 10)
-        val e = nextCountEmoji()
-        val row = List(n) { e }.joinToString(" ")
+        val balloons = Random.nextBoolean()
+        val n = if (balloons) Random.nextInt(21, 31) else Random.nextInt(2, 10)
+        val e = if (balloons) "🎈" else nextCountEmoji()
+        val row = List(n) { e }.chunked(10).joinToString("\n") { it.joinToString(" ") }
+        val prompt = if (balloons) "¿Cuántos globos hay?" else "¿Cuántos hay?"
         return MathQuestion(
-            "How many are there?\n\n$row",
+            "$prompt\n\n$row",
             distinctOptions(n, listOf(n + 1, n - 1, n + 2)), n.toString(),
-            listOf("Point to each one and count:", row, "There are $n!"), EX_COUNT)
+            listOf("Señala cada dibujo y cuenta:", row, "¡Hay $n!"), EX_COUNT)
     }
 
     private fun addObjects(): MathQuestion {
@@ -485,19 +460,19 @@ object ChallengeEngine {
         val rowA = List(a) { e }.joinToString(" ")
         val rowB = List(b) { e }.joinToString(" ")
         return MathQuestion(
-            "$rowA + $rowB\n\nHow many are there altogether?",
+            "$rowA + $rowB\n\n¿Cuántos hay en total?",
             distinctOptions(ans, listOf(ans + 1, ans - 1, ans + 2)), ans.toString(),
-            listOf("Put the two groups together and count:", "$rowA + $rowB", "There are $ans!"), EX_COUNT)
+            listOf("Junta los dos grupos y cuenta:", "$rowA + $rowB", "¡Hay $ans!"), EX_COUNT)
     }
 
     private val EX_RESTA = WorkedExample(
-        "Example: subtract by counting back",
+        "Ejemplo: restar contando hacia atrás",
         listOf(
-            "Subtract:  4 − 1 = ?",
-            "You can count back to subtract.",
-            "Start at 4 and count back 1:",
+            "Resta:  4 − 1 = ?",
+            "Puedes contar hacia atrás para restar.",
+            "Empieza en 4 y retrocede 1:",
             "4... 3",
-            "The answer is 3!"
+            "¡La respuesta es 3!"
         )
     )
 
@@ -506,25 +481,26 @@ object ChallengeEngine {
         val a = Random.nextInt(3, 10); val b = Random.nextInt(1, minOf(a, 4))
         val ans = a - b
         val e = nextCountEmoji()
-        val row = List(a) { e }.joinToString(" ")
+        val remaining = List(ans) { e }.joinToString(" ")
+        val removed = List(b) { e }.joinToString(" ")
         val backwards = (a downTo ans).joinToString("... ")
         return MathQuestion(
-            "There are $a. Take away $b.\n$a − $b = ?\n\n$row\n\nHow many are left?",
+            "Hay $a. Quita $b.\n$a − $b = ?\n\n$remaining − $removed\n\n¿Cuántos quedan?",
             distinctOptions(ans, listOf(ans + 1, ans - 1, ans + 2)), ans.toString(),
             listOf(
-                "Start at $a and count back $b ${if (b == 1) "step" else "steps"}:",
+                "Empieza en $a y retrocede $b ${if (b == 1) "lugar" else "lugares"}:",
                 backwards,
-                "There are $ans left!"
+                "¡Quedan $ans!"
             ), EX_RESTA)
     }
 
     private val EX_QUE_SUMA = WorkedExample(
-        "Example: which addition matches the picture?",
+        "Ejemplo: ¿qué suma corresponde al dibujo?",
         listOf(
             "🔵 🔵 + 🟠",
-            "Count the blue ones: 2. Count the orange ones: 1.",
+            "Cuenta los círculos azules: 2. Cuenta los naranjas: 1.",
             "2 + 1 = 3",
-            "The correct addition is 2 + 1 = 3."
+            "La suma correcta es 2 + 1 = 3."
         )
     )
 
@@ -540,61 +516,59 @@ object ChallengeEngine {
         opts.add("${a + 1} + $b = ${a + b + 1}")
         opts.add("$a + $b = ${a + b + 1}")
         return MathQuestion(
-            "Which addition matches this picture?\n\n$rowA + $rowB",
+            "¿Qué suma corresponde al dibujo?\n\n$rowA + $rowB",
             opts.toList().shuffled(), correct,
             listOf(
-                "Count the blue ones: $a. Count the orange ones: $b.",
+                "Cuenta los círculos azules: $a. Cuenta los naranjas: $b.",
                 "$a + $b = ${a + b}"
             ), EX_QUE_SUMA)
     }
 
     private val EX_COMPARA = WorkedExample(
-        "Example: are there more?",
+        "Ejemplo: comparar dos filas",
         listOf(
-            "Are there more apples than bananas?",
+            "¿Hay más dibujos en la primera fila que en la segunda?",
             "🍎 🍎 🍎",
             "🍌 🍌",
-            "Count each row: 3 apples and 2 bananas.",
-            "3 is more than 2. The answer is yes."
+            "Cuenta cada fila: 3 manzanas y 2 plátanos.",
+            "3 es mayor que 2. La respuesta es sí."
         )
     )
 
     /** Comparación sí/no: ¿hay más/menos X que Y? (dos filas de dibujos). */
     private fun moreOrLess(): MathQuestion {
-        val e1 = nextCountEmoji()
-        val e2 = nextCountEmoji(setOf(e1))
         val n1 = Random.nextInt(1, 6); var n2 = Random.nextInt(1, 6)
         while (n2 == n1) n2 = Random.nextInt(1, 6)
         val askMore = Random.nextBoolean()
-        val word = if (askMore) "more" else "fewer"
+        val word = if (askMore) "más" else "menos"
         val answerYes = if (askMore) n1 > n2 else n1 < n2
-        val row1 = List(n1) { e1 }.joinToString(" ")
-        val row2 = List(n2) { e2 }.joinToString(" ")
+        val row1 = List(n1) { "🎈" }.joinToString(" ")
+        val row2 = List(n2) { "🎈" }.joinToString(" ")
         return MathQuestion(
-            "Are there $word ${comparisonName(e1)} than ${comparisonName(e2)}?\n\n$row1\n$row2",
-            listOf("yes", "no"), if (answerYes) "yes" else "no",
+            "¿Hay $word globos en la fila 1 que en la fila 2?\n\n$row1\n$row2",
+            listOf("sí", "no"), if (answerYes) "sí" else "no",
             listOf(
-                "Count each row: $n1 $e1 and $n2 $e2.",
-                "$n1 ${if (n1 > n2) "is more than" else "is less than"} $n2 → «${if (answerYes) "yes" else "no"}»."
-            ), EX_COMPARA)
+                "Fila 1: $n1. Fila 2: $n2.",
+                "$n1 ${if (n1 > n2) "es mayor que" else "es menor que"} $n2 → «${if (answerYes) "sí" else "no"}»."
+            ), EX_COMPARA, comparisonCounts = n1 to n2)
     }
 
     /** Secuencia numérica con hueco: 3, 4, _, 6. */
     private fun numberSequence(): MathQuestion {
-        val start = Random.nextInt(1, 7)
+        val start = Random.nextInt(1, 28)
         val blankAt = Random.nextInt(1, 3) // posición 1 o 2 de 4
         val nums = (start until start + 4).toList()
         val shown = nums.mapIndexed { i, n -> if (i == blankAt) "_" else n.toString() }
         val ans = nums[blankAt]
         return MathQuestion(
-            "Which number is missing?\n\n${shown.joinToString(",  ")}",
+            "¿Qué número falta?\n\n${shown.joinToString(",  ")}",
             distinctOptions(ans, listOf(ans + 1, ans - 1, ans + 2)), ans.toString(),
             listOf(
-                "Count in order: ${nums.joinToString(", ")}.",
-                "The missing number is $ans."
+                "Cuenta en orden: ${nums.joinToString(", ")}.",
+                "El número que falta es $ans."
             ),
-            WorkedExample("Example: the missing number",
-                listOf("1, 2, _, 4", "Count: 1, 2, 3, 4...", "3 is missing!"))
+            WorkedExample("Ejemplo: el número que falta",
+                listOf("1, 2, _, 4", "Cuenta: 1, 2, 3, 4...", "¡Falta el 3!"))
         )
     }
 
@@ -606,14 +580,14 @@ object ChallengeEngine {
         val ans = b
         val options = (listOf(a, b) + pool.drop(2).take(2)).shuffled()
         return MathQuestion(
-            "What comes next in the pattern?\n\n${seq.joinToString("  ")}  _",
+            "¿Qué sigue en el patrón?\n\n${seq.joinToString("  ")}  _",
             options, ans,
             listOf(
-                "The pattern repeats: $a $b $a $b...",
-                "After $a comes $b."
+                "El patrón se repite: $a $b $a $b...",
+                "Después de $a sigue $b."
             ),
-            WorkedExample("Example: patterns",
-                listOf("🔴 🔵 🔴 🔵 🔴 _", "Repeat red, blue, red, blue...", "After 🔴 comes 🔵."))
+            WorkedExample("Ejemplo: patrones",
+                listOf("🔴 🔵 🔴 🔵 🔴 _", "Repite rojo, azul, rojo, azul...", "Después de 🔴 sigue 🔵."))
         )
     }
 
@@ -621,11 +595,46 @@ object ChallengeEngine {
         val nums = (1..9).shuffled().take(4)
         val ans = nums.max()
         return MathQuestion(
-            "Which number is the BIGGEST?",
+            "¿Cuál es el número mayor?",
             nums.map { it.toString() }.shuffled(), ans.toString(),
-            listOf("The biggest of these numbers is $ans."),
-            WorkedExample("Example: the biggest number",
-                listOf("Out of 2, 5 and 3...", "the biggest is 5,", "because 5 is more than 2 and 3."))
+            listOf("El número mayor es $ans."),
+            WorkedExample("Ejemplo: el número mayor",
+                listOf("Entre 2, 5 y 3…", "el mayor es 5,", "porque 5 es mayor que 2 y que 3."))
+        )
+    }
+
+    private fun schoolOperation(): MathQuestion {
+        val start = Random.nextInt(11, 31)
+        val subtract = Random.nextBoolean()
+        val maxAmount = minOf(19, if (subtract) start - 1 else 40 - start)
+        val amount = Random.nextInt(2, maxAmount + 1)
+        val sign = if (subtract) "−" else "+"
+        val answer = if (subtract) start - amount else start + amount
+        return MathQuestion(
+            "¿Cuánto es $start $sign $amount?",
+            distinctOptions(answer, listOf(answer - 1, answer + 1, answer + 2)), answer.toString(),
+            listOf("Empieza en $start y ${if (subtract) "retrocede" else "avanza"} $amount lugares.",
+                "$start $sign $amount = $answer"),
+            if (subtract) EX_SUB_DIRECT else EX_ADD_DIRECT,
+            countingAid = CountingAid(start, amount, subtract)
+        )
+    }
+
+    private fun ordinalPlace(): MathQuestion {
+        val position = Random.nextInt(1, 6)
+        val examplePosition = if (position == 3) 2 else 3
+        val row = (1..5).joinToString(" ") { if (it == position) "⭐" else "⚪" }
+        return MathQuestion(
+            "¿Qué lugar ocupa la estrella de izquierda a derecha?\n\n$row",
+            ((1..5).filter { it != position }.shuffled().take(3) + position).shuffled().map { "$it.º" },
+            "$position.º",
+            listOf("Cuenta desde la izquierda: 1.º, 2.º, 3.º, 4.º, 5.º.", "La estrella está en el lugar $position.º."),
+            WorkedExample(
+                "Ejemplo: el lugar en una fila",
+                listOf((1..3).joinToString(" ") { if (it == examplePosition) "⭐" else "⚪" },
+                    "La estrella está en el lugar $examplePosition.º."),
+                ordinalStarPosition = examplePosition
+            )
         )
     }
 
@@ -1674,30 +1683,43 @@ object ChallengeEngine {
         exclude: String? = null,
         advanced: Boolean = false,
         spellingLetter: Char? = null,
-        spellingWords: List<String>? = null
+        spellingWords: List<String>? = null,
+        starterSpelling: Boolean = false,
+        /** Preguntas ya vistas en esta sesión: no se repiten mientras haya otras. */
+        avoid: Set<String> = emptySet()
     ): EnglishExercise {
         if (!spellingWords.isNullOrEmpty() || spellingLetter != null) {
             fun nextSpelling() = spellingWords?.takeIf { it.isNotEmpty() }
                 ?.let { spellingEnglish(it, english = starter) } ?: spellingEnglish(spellingLetter!!, english = starter)
             var ex = nextSpelling()
             var tries = 0
-            while (exclude != null && ex.question == exclude && tries < 8) {
+            while ((ex.question == exclude || ex.question in avoid) && tries < 12) {
                 ex = nextSpelling(); tries++
             }
             return ex
         }
         if (starter) {
-            var ex = starterEnglish()
+            fun nextStarter() = if (starterSpelling) {
+                spellingEnglish(listOf("cat", "dog", "bee", "fish", "book", "ball", "sun", "game"), english = true)
+            } else starterEnglish()
+            var ex = nextStarter()
             var tries = 0
-            while (exclude != null && ex.question == exclude && tries < 6) {
-                ex = starterEnglish(); tries++
+            while ((ex.question == exclude || ex.question in avoid) && tries < 12) {
+                ex = nextStarter(); tries++
             }
             return ex
         }
         // Primaria: solo unidades básicas. Secundaria (advanced=true): básicas +
         // gramática avanzada, rotación por fecha sobre el pool combinado.
-        val bank = englishPool(advanced)[todaysUnitIndex(advanced)].bank
-        val pool = bank.filter { it.question != exclude }.ifEmpty { bank }
+        val units = englishPool(advanced)
+        val bank = units[todaysUnitIndex(advanced)].bank
+        fun fresh(list: List<EnglishExercise>) = list.filter { it.question != exclude && it.question !in avoid }
+        // Primero la lección de hoy. Si ya se vio entera (con 20 respuestas por
+        // etapa pasa a menudo), repaso de las demás unidades del MISMO nivel en
+        // vez de repetir. La guía de ayuda sigue siendo la de cada ejercicio.
+        val pool = fresh(bank)
+            .ifEmpty { fresh(units.flatMap { it.bank }) }
+            .ifEmpty { bank.filter { it.question != exclude }.ifEmpty { bank } }
         return pool.random().let { it.copy(options = it.options.shuffled()) }
     }
 

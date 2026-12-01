@@ -45,7 +45,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.controlparental.kioscosuave.ChallengeEngine
+import com.controlparental.kioscosuave.CountingAid
 import com.controlparental.kioscosuave.ChildProfile
 import com.controlparental.kioscosuave.EnglishExercise
 import com.controlparental.kioscosuave.EnglishFocus
@@ -79,6 +82,7 @@ import com.controlparental.kioscosuave.SummaryResult
 import com.controlparental.kioscosuave.StageProgressStore
 import com.controlparental.kioscosuave.StageAttempt
 import com.controlparental.kioscosuave.MemoryStore
+import com.controlparental.kioscosuave.SessionVariety
 import com.controlparental.kioscosuave.TtsManager
 import com.controlparental.kioscosuave.curriculum.Curriculum
 import com.controlparental.kioscosuave.curriculum.ExerciseFormat
@@ -107,7 +111,7 @@ private const val PASS_ACCURACY = 80
 private enum class Stage { MATH, ENGLISH, READING }
 
 /** Contenido del botón de ayuda 💡 (ejemplo resuelto o guía). */
-private data class Help(val title: String, val lines: List<String>)
+private data class Help(val title: String, val lines: List<String>, val ordinalStarPosition: Int? = null)
 
 /** Modelo unificado de pregunta de opción múltiple (mate o inglés). */
 private data class Quiz(
@@ -126,7 +130,9 @@ private data class Quiz(
     // Etiquetas de la memoria de aprendizaje: dicen QUÉ habilidad se está
     // practicando y con qué presentación, para poder registrar el resultado.
     val skillId: String? = null,
-    val format: ExerciseFormat? = null
+    val format: ExerciseFormat? = null,
+    val comparisonCounts: Pair<Int, Int>? = null,
+    val countingAid: CountingAid? = null
 )
 
 /** Quita emojis/símbolos para que el TTS no lea basura. */
@@ -135,17 +141,27 @@ private fun stripEmoji(s: String): String =
         .replace(Regex("\\s+"), " ")
         .trim()
 
-private fun MathQuestion.toQuiz(starter: Boolean = false) = Quiz(
+private fun MathQuestion.toQuiz() = Quiz(
     instruction = null,
     question = question,
     options = options,
     answer = answer,
     afterLines = steps,
-    help = Help(example.title, example.lines),
-    speech = stripEmoji(question.replace("\n", ". ")),
-    speechEnglish = starter,
+    help = Help(example.title, example.lines, example.ordinalStarPosition),
+    speech = stripEmoji(question.replace("_", " espacio vacío ").replace("\n", ". "))
+        .replace(" + ", " más ")
+        .replace(" − ", " menos ")
+        .replace(" × ", " por ")
+        .replace(" ÷ ", " entre ")
+        .replace(" = ", " igual a ") + when {
+            countingAid == null -> ""
+            countingAid.subtract -> " Marca ${countingAid.first} círculos azules. Luego marca ${countingAid.second} naranjas para quitar."
+            else -> " Marca ${countingAid.first} círculos azules y ${countingAid.second} naranjas. Luego cuenta todos los que marcaste."
+        },
     skillId = skillId,
-    format = format
+    format = format,
+    comparisonCounts = comparisonCounts,
+    countingAid = countingAid
 )
 
 private fun EnglishExercise.toQuiz(starter: Boolean = false): Quiz {
@@ -229,8 +245,9 @@ fun KioskScreen(
         mutableStateOf(if (spellingFocus != null) Stage.ENGLISH else Stage.MATH)
     }
 
-    LaunchedEffect(Unit) {
-        ProgressSync.refreshEnglishFocus(ctx) { focus -> spellingFocus = focus }
+    DisposableEffect(ctx, profile) {
+        val unsubscribe = ProgressSync.observeEnglishFocus(ctx) { focus -> spellingFocus = focus }
+        onDispose { unsubscribe() }
     }
     // Lenguaje visual según la edad: preescolar y primaria comparten uno
     // amplio y visual; secundaria usa otro más denso y textual. La escala del
@@ -238,7 +255,7 @@ fun KioskScreen(
     val level = Level.forGrade(profile.grade)
     // 1º de primaria ve la interfaz en inglés (decisión previa), así que la
     // pestaña también; la etapa en sí es de lectura en español.
-    val thirdLabel = if (profile.grade == GradeLevel.PREESCOLAR) "Reading" else "Lectura"
+    val thirdLabel = "Lectura"
 
     // Se miden las dimensiones REALES disponibles, no la configuración global:
     // así también es correcto en pantalla dividida o ventana flotante.
@@ -290,7 +307,7 @@ fun KioskScreen(
                 // los botones fuera de la pantalla.
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     when (stage) {
-                        Stage.MATH -> {
+                        Stage.MATH -> CompositionLocalProvider(LocalStarterEnglish provides false) {
                             // SECUNDARIA usa la memoria de aprendizaje: qué se
                             // practica hoy lo decide el planificador según lo
                             // vencido y lo que más se falla, no el azar. Los
@@ -302,21 +319,22 @@ fun KioskScreen(
                             } else null
 
                             MultipleChoiceStage(
-                                title = childText("Matemáticas · operaciones y situaciones", "Math · numbers and problems"),
+                                title = "Matemáticas · operaciones y situaciones",
                                 accent = MaterialTheme.colorScheme.primary,
                                 window = config.mathWindow,
-                                nextLabel = childText("Continuar a Inglés", "Continue to English"),
+                                nextLabel = "Continuar a Inglés",
                                 stageKey = "math",
                                 // Pizarra para hacer operaciones. En 1º no:
                                 // ahí se cuenta con dibujos, no se escribe.
                                 scratchpad = profile.grade != GradeLevel.PREESCOLAR,
+                                confirmSelection = profile.grade == GradeLevel.PREESCOLAR,
                                 initial = {
                                     (session?.nextQuestion()
-                                        ?: ChallengeEngine.generateMath(config.difficulty)).toQuiz(profile.grade == GradeLevel.PREESCOLAR)
+                                        ?: ChallengeEngine.generateMath(config.difficulty)).toQuiz()
                                 },
-                                loadNext = { prev ->
+                                loadNext = { prev, _ ->
                                     (session?.nextQuestion()
-                                        ?: ChallengeEngine.generateMath(config.difficulty, prev)).toQuiz(profile.grade == GradeLevel.PREESCOLAR)
+                                        ?: ChallengeEngine.generateMath(config.difficulty, prev)).toQuiz()
                                 },
                                 onResult = { quiz, ok, wrong ->
                                     val id = quiz.skillId
@@ -332,12 +350,13 @@ fun KioskScreen(
                         }
                         Stage.ENGLISH -> {
                             val starter = profile.grade == GradeLevel.PREESCOLAR
+                            var practiceSpelling by remember(spellingFocus) { mutableStateOf(false) }
                             // Secundaria rota también entre el banco de gramática
                             // avanzada; Primaria se queda solo con lo básico.
                             val advanced = profile.grade == GradeLevel.SECUNDARIA
                             MultipleChoiceStage(
                                 title = spellingFocus?.let { childText("Inglés · Refuerzo: ${it.title}", "English · Practice") }
-                                    ?: if (starter) childText("Inglés · palabras con dibujos", "English · picture words")
+                                    ?: if (starter) "English · picture words and spelling"
                                 else "Inglés · Lección de hoy: ${ChallengeEngine.todaysEnglishUnitTitle(advanced)}",
                                 accent = MaterialTheme.colorScheme.secondary,
                                 window = if (spellingFocus != null) 10 else config.englishWindow,
@@ -353,13 +372,16 @@ fun KioskScreen(
                                         spellingWords = spellingFocus?.words
                                     ).toQuiz(starter)
                                 },
-                                loadNext = { prev ->
+                                loadNext = { prev, asked ->
+                                    if (starter && spellingFocus == null) practiceSpelling = !practiceSpelling
                                     ChallengeEngine.randomEnglish(
                                         starter = starter,
                                         exclude = prev,
                                         advanced = advanced,
                                         spellingLetter = spellingFocus?.letter,
-                                        spellingWords = spellingFocus?.words
+                                        spellingWords = spellingFocus?.words,
+                                        starterSpelling = practiceSpelling,
+                                        avoid = asked
                                     ).toQuiz(starter)
                                 },
                                 onDone = {
@@ -443,7 +465,7 @@ private fun StepIndicator(stage: Stage, thirdLabel: String, modifier: Modifier =
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(m.itemGap.dp)
     ) {
-        Chip(childText("Mate", "Math"), stage == Stage.MATH, Modifier.weight(1f))
+        Chip("Mate", stage == Stage.MATH, Modifier.weight(1f))
         Chip(childText("Inglés", "English"), stage == Stage.ENGLISH, Modifier.weight(1f))
         Chip(thirdLabel, stage == Stage.READING, Modifier.weight(1f))
     }
@@ -457,7 +479,9 @@ private fun Chip(label: String, active: Boolean, modifier: Modifier = Modifier) 
         shape = RoundedCornerShape(m.corner.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (active) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.surface
+            else if (LocalBrightExercises.current) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surface,
+            contentColor = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
         )
     ) {
         Box(
@@ -504,16 +528,17 @@ private fun MultipleChoiceStage(
     nextLabel: String,
     stageKey: String,
     initial: () -> Quiz,
-    loadNext: (String) -> Quiz,
+    /** Siguiente pregunta: recibe la anterior y todas las ya vistas en la sesión. */
+    loadNext: (prev: String, asked: Set<String>) -> Quiz,
     onDone: () -> Unit,
     /** Se avisa de cada respuesta para alimentar la memoria de aprendizaje. */
     onResult: (quiz: Quiz, correct: Boolean, wrongChoice: String?) -> Unit = { _, _, _ -> },
     /** Ofrece la pizarra de borrador y las pistas. No afecta a la calificación. */
-    scratchpad: Boolean = false
+    scratchpad: Boolean = false,
+    confirmSelection: Boolean = LocalStarterEnglish.current
 ) {
     val m = LocalMetrics.current
     val ctx = LocalContext.current
-    val confirmSelection = LocalStarterEnglish.current
     val history = remember(progressKey) {
         mutableStateListOf<Boolean>().apply {
             progressKey?.let { addAll(StageProgressStore.load(ctx, it)) }
@@ -525,9 +550,23 @@ private fun MultipleChoiceStage(
         }
     }
     var quiz by remember { mutableStateOf(initial()) }
-    var selected by remember { mutableStateOf<String?>(null) }
+    // Preguntas ya vistas en esta sesión, para no repetirlas (ver SessionVariety).
+    val asked = remember { mutableSetOf(quiz.question) }
+    var selected by remember(quiz) { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<Boolean?>(null) }
     var showHelp by remember { mutableStateOf(false) }
+
+    if (stageKey == "math" && confirmSelection) {
+        LaunchedEffect(quiz) {
+            // The next frame lets the question and its local drawings reach the screen.
+            withFrameNanos { }
+            withFrameNanos { }
+            if (result == null && selected == null) quiz.speech?.let { TtsManager.speak(ctx, it) }
+        }
+        DisposableEffect(ctx) {
+            onDispose { TtsManager.stop() }
+        }
+    }
 
     // Borrador de la pregunta actual: los trazos y las pistas vistas se
     // conservan al cerrar la pizarra y se descartan al cambiar de pregunta.
@@ -591,10 +630,12 @@ private fun MultipleChoiceStage(
         if (result == null) {
             if (confirmSelection) {
                 selected = opt
-                if (quiz.buildWord == null) {
+                if (quiz.buildWord == null && stageKey != "math") {
                     val spoken = opt.singleOrNull()?.takeIf { it.isLetter() }?.let(SpellingLetters::letterName)
                         ?: ChallengeEngine.optionSpeech(opt)
                     TtsManager.speak(ctx, spoken, english = true)
+                } else if (stageKey == "math" && opt.any(Char::isLetterOrDigit)) {
+                    TtsManager.speak(ctx, opt)
                 }
             } else submitAnswer(opt)
         }
@@ -609,7 +650,10 @@ private fun MultipleChoiceStage(
             progressKey?.let { StageProgressStore.clear(ctx, it) }
             onDone()
         } else {
-            quiz = loadNext(quiz.question) // siempre una pregunta diferente
+            // Una pregunta que no haya salido hoy, mientras el banco lo permita.
+            val seen = asked.toSet()
+            quiz = SessionVariety.nextDistinct(seen, { it.question }) { loadNext(quiz.question, seen) }
+            asked += quiz.question
             selected = null
             result = null
         }
@@ -639,19 +683,21 @@ private fun MultipleChoiceStage(
 
         val adventureWord = quiz.visualWord
         if (confirmSelection && adventureWord != null) {
-            SpellingAdventure(
+            // Recreate the clickable tiles with their displayed round and callbacks.
+            androidx.compose.runtime.key(quiz) {
+                SpellingAdventure(
                 roundKey = quiz,
                 question = quiz.question,
                 word = adventureWord,
                 options = quiz.options,
                 building = quiz.buildWord != null,
-                selectedAnswer = selected,
                 answer = quiz.answer,
                 result = result,
                 imageRes = imageResForWord(adventureWord),
-                onSelection = onAnswer,
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
+                onSelection = { selected = it },
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                )
+            }
             NextButton(result, passed, nextLabel, onNext, confirmSelection,
                 !selected.isNullOrEmpty() && (quiz.buildWord == null || selected!!.split("-").size == quiz.buildWord!!.length))
         } else if (m.mode == LayoutMode.TWO_PANE) {
@@ -659,7 +705,8 @@ private fun MultipleChoiceStage(
             // de solo texto no necesita media pantalla, y estirarla dejaba una
             // tarjeta casi vacía. Con dibujo la izquierda manda; sin dibujo
             // cede ancho a las respuestas y la tarjeta se ajusta al texto.
-            val tieneDibujo = quiz.visualWord != null || quiz.question.split("\n").any { isEmojiLine(it) }
+            val tieneDibujo = quiz.visualWord != null || quiz.countingAid != null ||
+                quiz.question.split("\n").any { isEmojiLine(it) }
             Row(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(m.sectionGap.dp)
@@ -682,7 +729,9 @@ private fun MultipleChoiceStage(
                         speech = quiz.speech,
                         speechEnglish = quiz.speechEnglish,
                         accent = accent,
-                        spellingResult = result
+                        spellingResult = result,
+                        comparisonCounts = quiz.comparisonCounts,
+                        countingAid = quiz.countingAid
                     )
                 }
                 // Respuestas + retroalimentación se desplazan si hace falta,
@@ -720,7 +769,9 @@ private fun MultipleChoiceStage(
                 speech = quiz.speech,
                 speechEnglish = quiz.speechEnglish,
                 accent = accent,
-                spellingResult = result
+                spellingResult = result,
+                comparisonCounts = quiz.comparisonCounts,
+                countingAid = quiz.countingAid
             )
             Spacer(Modifier.size(m.sectionGap.dp))
             AnswerArea(quiz, selected, result, onAnswer)
@@ -968,7 +1019,7 @@ private fun NextButton(
         modifier = Modifier.fillMaxWidth().heightIn(min = m.minTouch.dp)
     ) {
         Text(
-            if (result == null) "Continue"
+            if (result == null) childText("Continuar", "Continue")
             else if (passed) nextLabel else childText("Siguiente pregunta", "Next question"),
             fontSize = m.buttonLabel.sp,
             maxLines = 1
@@ -978,6 +1029,10 @@ private fun NextButton(
 
 @Composable
 private fun HelpDialog(help: Help, onDismiss: () -> Unit) {
+    help.ordinalStarPosition?.let {
+        OrdinalHelpDialog(it, onDismiss)
+        return
+    }
     val m = LocalMetrics.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1061,8 +1116,20 @@ private fun QuestionCard(
     speech: String? = null,
     speechEnglish: Boolean = false,
     accent: Color = Color.Unspecified,
-    spellingResult: Boolean? = null
+    spellingResult: Boolean? = null,
+    comparisonCounts: Pair<Int, Int>? = null,
+    countingAid: CountingAid? = null
 ) {
+    if (countingAid != null) {
+        androidx.compose.runtime.key(text) {
+            CountingAidCard(text, countingAid, speech, modifier)
+        }
+        return
+    }
+    if (comparisonCounts != null) {
+        ComparisonCard(text.substringBefore('\n'), comparisonCounts, modifier)
+        return
+    }
     if (visualWord != null) {
         SpellingCard(text, visualWord, imageResForWord(visualWord), spellingResult, modifier)
         return
@@ -1127,7 +1194,7 @@ private fun QuestionCard(
 
                         val minSize = if (single) m.heroImageMin else m.countImageMin
                         val maxSize = if (single) m.heroImageMax else m.countImageMax
-                        val itemDp = Adaptive.fitGridItem(
+                        val fit = Adaptive.fitGridItem(
                             count = tokens.size,
                             maxW = availW,
                             maxH = perDrawH,
@@ -1135,12 +1202,16 @@ private fun QuestionCard(
                             minSize = minSize,
                             maxSize = maxSize
                         )
+                        val operation = "−" in tokens || "+" in tokens
+                        val itemDp = if (operation) {
+                            minOf(fit, (availW / tokens.size - m.itemGap - 1f).coerceAtLeast(1f))
+                        } else fit
 
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.Center,
                             verticalArrangement = Arrangement.Center,
-                            maxItemsInEachRow = Adaptive.columnsFor(itemDp, availW, m.itemGap)
+                            maxItemsInEachRow = if (operation) tokens.size else Adaptive.columnsFor(itemDp, availW, m.itemGap)
                         ) {
                             tokens.forEach { token ->
                                 if (imgRes != null) {
@@ -1296,6 +1367,7 @@ private fun AnswerButton(
 ) {
     val m = LocalMetrics.current
     val esquema = MaterialTheme.colorScheme
+    val bright = LocalBrightExercises.current
 
     val container = when (state) {
         AnswerState.SELECTED -> esquema.primary.copy(alpha = 0.4f)
@@ -1304,26 +1376,36 @@ private fun AnswerButton(
         // La correcta no elegida se marca en verde translúcido: se distingue de
         // la que sí se pulsó, sin gritar tanto como un acierto propio.
         AnswerState.REVEALED -> esquema.secondary.copy(alpha = 0.35f)
-        AnswerState.IDLE -> if (playful) spellingColors[choiceIndex % spellingColors.size].copy(alpha = 0.22f) else esquema.surface
+        AnswerState.IDLE -> when {
+            playful -> spellingColors[choiceIndex % spellingColors.size].copy(alpha = 0.22f)
+            bright -> esquema.primaryContainer
+            else -> esquema.surface
+        }
+    }
+    val labelColor = when {
+        state == AnswerState.CHOSEN_RIGHT -> esquema.onSecondary
+        state == AnswerState.CHOSEN_WRONG -> esquema.onError
+        bright || playful -> esquema.onSurface
+        else -> esquema.onPrimary
     }
 
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(m.corner.dp),
-        border = if (playful || state == AnswerState.SELECTED) androidx.compose.foundation.BorderStroke(
+        border = if (bright || playful || state == AnswerState.SELECTED) androidx.compose.foundation.BorderStroke(
             2.dp, when (state) {
                 AnswerState.SELECTED -> esquema.primary
                 AnswerState.CHOSEN_RIGHT, AnswerState.REVEALED -> esquema.secondary
                 AnswerState.CHOSEN_WRONG -> esquema.error
-                AnswerState.IDLE -> spellingColors[choiceIndex % spellingColors.size].copy(alpha = 0.65f)
+                AnswerState.IDLE -> if (bright) esquema.outline else spellingColors[choiceIndex % spellingColors.size].copy(alpha = 0.65f)
             }
         ) else null,
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
-            contentColor = if (playful) esquema.onSurface else esquema.onPrimary,
+            contentColor = labelColor,
             disabledContainerColor = container,
-            disabledContentColor = esquema.onSurface
+            disabledContentColor = if (bright) labelColor else esquema.onSurface
         ),
         contentPadding = PaddingValues(vertical = m.optionVPad.dp, horizontal = m.itemGap.dp),
         // answerMinHeight crece con la altura disponible: en tablet horizontal

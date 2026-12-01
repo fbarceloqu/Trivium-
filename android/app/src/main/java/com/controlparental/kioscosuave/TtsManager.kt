@@ -17,8 +17,14 @@ object TtsManager {
     private var ready = false
     private var pendingText: String? = null
     private var pendingEnglish = false
+    private var pendingRequireLanguage = false
 
-    fun speak(context: Context, text: String, english: Boolean = false) {
+    fun stop() {
+        pendingText = null
+        tts?.stop()
+    }
+
+    fun speak(context: Context, text: String, english: Boolean = false, requireLanguage: Boolean = false) {
         val clean = text.trim()
         if (clean.isEmpty()) return
 
@@ -27,10 +33,11 @@ object TtsManager {
             // Primera vez: inicializa el motor y pronuncia al estar listo.
             pendingText = clean
             pendingEnglish = english
+            pendingRequireLanguage = requireLanguage
             tts = TextToSpeech(context.applicationContext) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     ready = true
-                    pendingText?.let { doSpeak(it, pendingEnglish) }
+                    pendingText?.let { doSpeak(it, pendingEnglish, pendingRequireLanguage) }
                     pendingText = null
                 } else {
                     Log.w(TAG, "TTS no disponible (status=$status)")
@@ -38,21 +45,28 @@ object TtsManager {
             }
             return
         }
-        if (ready) doSpeak(clean, english)
+        if (ready) doSpeak(clean, english, requireLanguage)
         else {
             // If another option is tapped during initialization, read the latest selection.
             pendingText = clean
             pendingEnglish = english
+            pendingRequireLanguage = requireLanguage
         }
     }
 
-    private fun doSpeak(text: String, english: Boolean) {
+    private fun doSpeak(text: String, english: Boolean, requireLanguage: Boolean) {
         val engine = tts ?: return
         val locale = if (english) Locale.US else Locale("es", "MX")
         val result = engine.setLanguage(locale)
         if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            // Si no hay voz para ese idioma, intenta con la predeterminada.
-            engine.language = Locale.getDefault()
+            if (requireLanguage) {
+                val englishVoice = engine.voices?.firstOrNull { it.locale.language == "en" && !it.isNetworkConnectionRequired }
+                    ?: return
+                if (engine.setVoice(englishVoice) != TextToSpeech.SUCCESS) return
+            } else {
+                // Si no hay voz para ese idioma, intenta con la predeterminada.
+                engine.language = Locale.getDefault()
+            }
         }
         engine.setSpeechRate(0.9f) // un poco más lento, para niños
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "trivium-tts")

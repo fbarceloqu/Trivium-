@@ -6,9 +6,10 @@
  * contenido reutilizable para bajar coste y mantener un respaldo offline.
  */
 import {createHash} from "node:crypto";
-import {GoogleGenAI, Type} from "@google/genai";
+import {GoogleGenAI, Modality, Type} from "@google/genai";
 import {initializeApp} from "firebase-admin/app";
 import {FieldValue, Firestore, Timestamp, getFirestore} from "firebase-admin/firestore";
+import {getStorage} from "firebase-admin/storage";
 import {HttpsError, onCall} from "firebase-functions/v2/https";
 import {defineSecret} from "firebase-functions/params";
 import {logger} from "firebase-functions";
@@ -317,19 +318,57 @@ export const evaluateSummary = onCall({region: "us-central1", timeoutSeconds: 60
   }
 });
 
-/**
- * Contrato listo para el paso de imágenes. Por ahora solo devuelve una imagen
- * ya almacenada; generar y guardar nuevos binarios requiere Firebase Storage.
- */
-export const getEducationalImage = onCall({region: "us-central1"}, async (request) => {
+const imageJobs = new Map<string, Promise<string>>();
+
+async function educationalImage(concept: string): Promise<string> {
+  const file = getStorage().bucket().file(`educational-images/v2/${concept.replaceAll(" ", "_")}`);
+  try {
+    const [bytes] = await file.download();
+    return bytes.toString("base64");
+  } catch (error) {
+    if ((error as {code?: number}).code !== 404) throw error;
+  }
+
+  const key = GEMINI_API_KEY_BILLING.value() || GEMINI_API_KEY_FREE.value();
+  if (!key) throw new HttpsError("failed-precondition", "Falta configurar Gemini.");
+  const subject = concept === "game" ? "a board game with a board, colorful pieces and dice" : concept;
+  const response = await aiFromKey(key).models.generateContent({
+    model: "gemini-2.5-flash-image",
+    contents: `Draw an educational vocabulary illustration for a young child depicting: ${subject}. Square, one clearly recognizable subject, friendly colorful picture-book style, plain light background. No text, letters, logos or labels.`,
+    config: {responseModalities: [Modality.IMAGE], imageConfig: {aspectRatio: "1:1"}},
+  });
+  const image = response.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data)?.inlineData;
+  const mime = image?.mimeType;
+  if (!image?.data || (mime !== "image/png" && mime !== "image/jpeg" && mime !== "image/webp")) {
+    throw new HttpsError("unavailable", "Gemini no devolvió una imagen.");
+  }
+  const bytes = Buffer.from(image.data, "base64");
+  if (!bytes.length || bytes.length > 4_000_000) throw new HttpsError("unavailable", "Tamaño de imagen inválido.");
+  await file.save(bytes, {metadata: {contentType: mime}});
+  return bytes.toString("base64");
+}
+
+export const getEducationalImage = onCall({
+  region: "us-central1", timeoutSeconds: 90, maxInstances: 2,
+  secrets: [GEMINI_API_KEY_FREE, GEMINI_API_KEY_BILLING],
+}, async (request) => {
   const childId = asText(request.data?.childId, "childId", 120);
   await authorize(request, childId);
-  const concept = asText(request.data?.concept, "concept", 100).toLowerCase();
+  const concept = asText(request.data?.concept, "concept", 100).toLowerCase().replace(/\s+/g, " ");
+  if (!/^[a-z]{2,20}( [a-z]{2,20}){0,2}$/.test(concept)) {
+    throw new HttpsError("invalid-argument", "Concepto de vocabulario inválido.");
+  }
   const cached = await getCached<{imageUrl: string}>(`image-v1_${concept.replace(/[^a-z0-9_-]/g, "_")}`);
-  if (cached?.imageUrl) return {mode: "cache", ...cached};
-  return {
-    mode: "fallback",
-    imageUrl: null,
-    message: "Aún no hay una imagen en caché. La app debe usar su imagen local o emoji.",
-  };
+  if (cached?.imageUrl && request.data?.format !== "inline") return {mode: "cache", ...cached};
+  let job = imageJobs.get(concept);
+  if (!job) {
+    job = educationalImage(concept).finally(() => imageJobs.delete(concept));
+    imageJobs.set(concept, job);
+  }
+  try {
+    return {mode: "image", imageBase64: await job};
+  } catch (error) {
+    logger.warn("Imagen educativa no disponible", {concept, code: (error as {code?: unknown}).code});
+    throw new HttpsError("unavailable", "La ilustración no está disponible.");
+  }
 });

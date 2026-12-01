@@ -4,15 +4,25 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 
 /**
- * Watchdog (modo suave). Mientras el día esté bloqueado, si el niño abre otra
- * app se le "rebota" de vuelta al kiosco. Es REACTIVO (no una barrera de
- * seguridad): puede haber un parpadeo y es evadible con Safe Mode / apagando
- * este servicio. Su valor real es reencauzar al menor y (a futuro) auditar.
+ * Watchdog (modo suave). Dos trabajos:
+ *
+ *  1. GUARDIÁN (siempre, también con el día desbloqueado): saca al menor de las
+ *     pantallas de Ajustes que sirven para desactivar el kiosco. Ver
+ *     [KioskGuardRules.blockReason].
+ *  2. REBOTE (solo con el día bloqueado): si abre otra app, lo regresa al kiosco.
+ *
+ * Es REACTIVO, no una barrera infranqueable: el modo seguro lo evade. Por eso
+ * además se reporta el estado de las protecciones al panel ([KioskHealth]).
+ *
+ * El padre, tras escribir su PIN, tiene unos minutos de mantenimiento en los que
+ * el watchdog no actúa ([ProfileStore.inMaintenance]).
  */
 class KioskAccessibilityService : AccessibilityService() {
 
@@ -35,10 +45,16 @@ class KioskAccessibilityService : AccessibilityService() {
         private val SYSTEM_UI_PACKAGES = setOf(
             "com.android.systemui"
         )
+
+        /** Tope de nodos al leer una ventana: Ajustes nunca necesita más. */
+        private const val MAX_NODES = 400
+        /** Ajustes emite muchos cambios de contenido: se revisa como mucho cada 0.6 s. */
+        private const val GUARD_THROTTLE_MS = 600L
     }
 
     /** Paquetes de los teclados (IME) instalados; se calculan al conectar. */
     private var imePackages: Set<String> = emptySet()
+    private var lastGuardCheck = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -46,21 +62,46 @@ class KioskAccessibilityService : AccessibilityService() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imePackages = imm.inputMethodList.map { it.packageName }.toSet()
         Log.d(TAG, "Watchdog conectado. Teclados excluidos: $imePackages")
+        KioskHealth.report(applicationContext, force = true)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return
         val packageName = event.packageName?.toString() ?: return
         val ctx = applicationContext
-
-        if (!SessionStateMachine.isLocked(ctx)) return
         if (packageName == ctx.packageName) return
+        if (ProfileStore.inMaintenance(ctx)) return
 
         // Con la pantalla apagada nadie está "saliendo" del kiosco. Al apagarse,
         // One UI emite un cambio de ventana de su launcher; rebotar ahí inyecta
         // HOME, que despierta la pantalla y la deja en un ciclo de encendido.
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!power.isInteractive) return
+
+        // 1) GUARDIÁN: también con el día desbloqueado.
+        if (ProfileStore.blockSettings(ctx) && packageName in KioskGuardRules.GUARDED_PACKAGES) {
+            val now = SystemClock.uptimeMillis()
+            if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || now - lastGuardCheck >= GUARD_THROTTLE_MS) {
+                lastGuardCheck = now
+                val reason = KioskGuardRules.blockReason(packageName, visibleTexts())
+                if (reason != null) {
+                    Log.w(TAG, "Pantalla protegida (${reason.label}) en $packageName: se cierra.")
+                    ProgressSync.reportEvasion(ctx, "ajustes:${reason.code}")
+                    // Atrás cierra un diálogo (desinstalar, elegir app de inicio);
+                    // luego se vuelve al kiosco.
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    bounceToLauncher(ctx)
+                    return
+                }
+            }
+        }
+
+        // 2) REBOTE: solo cambios de ventana y solo con el día bloqueado.
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (!SessionStateMachine.isLocked(ctx)) return
 
         // Ignorar ventanas del sistema y teclados: no son "salidas" del kiosco.
         if (packageName in SYSTEM_UI_PACKAGES || packageName in imePackages) return
@@ -84,16 +125,36 @@ class KioskAccessibilityService : AccessibilityService() {
         bounceToLauncher(ctx)
     }
 
-    private fun bounceToLauncher(context: Context) {
-        // MECANISMO PRINCIPAL: ir a HOME. Como Kiosco Suave ES el launcher
-        // predeterminado, esto nos trae de vuelta y está SIEMPRE permitido para
-        // un servicio de accesibilidad. (startActivity desde background es
-        // bloqueado silenciosamente por Android 10+ — no lanza excepción, solo
-        // no hace nada, por eso no puede ser el mecanismo principal.)
-        performGlobalAction(GLOBAL_ACTION_HOME)
+    /** Textos y descripciones de la ventana activa (para reconocer la pantalla). */
+    private fun visibleTexts(): List<String> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val out = ArrayList<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < MAX_NODES) {
+            val node = queue.removeFirst()
+            seen++
+            node.text?.let { out += it.toString() }
+            node.contentDescription?.let { out += it.toString() }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::add)
+        }
+        return out
+    }
 
-        // Refuerzo best-effort: si el sistema lo permite, traer la Activity al
-        // frente explícitamente (en algunos OEM el HOME tarda un ciclo).
+    private fun bounceToLauncher(context: Context) {
+        // Si Trivium es la app de inicio, ir a HOME es lo más fiable: siempre
+        // está permitido para un servicio de accesibilidad.
+        //
+        // Si NO lo es (se reinstaló, o alguien eligió otra app de inicio), HOME
+        // lleva al escritorio de Samsung, que a su vez provoca otro rebote: la
+        // tablet quedaba parpadeando entre los dos. En ese caso se abre el
+        // kiosco directamente, que un servicio de accesibilidad activo sí puede
+        // hacer desde segundo plano, y se avisa al panel.
+        val home = KioskHealth.isHome(context)
+        if (home) performGlobalAction(GLOBAL_ACTION_HOME)
+        else KioskHealth.report(context)
+
         try {
             val intent = Intent(context, LauncherActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -103,12 +164,20 @@ class KioskAccessibilityService : AccessibilityService() {
             }
             context.startActivity(intent)
         } catch (e: Exception) {
-            Log.w(TAG, "startActivity de refuerzo falló (esperado en background): ${e.message}")
+            Log.w(TAG, "startActivity falló: ${e.message}")
+            if (!home) performGlobalAction(GLOBAL_ACTION_HOME)
         }
     }
 
     override fun onInterrupt() {
         Log.e(TAG, "Watchdog interrumpido por el sistema.")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        // Se está apagando el servicio: avisar mientras el proceso sigue vivo.
+        isServiceConnected = false
+        KioskHealth.report(applicationContext, force = true)
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {

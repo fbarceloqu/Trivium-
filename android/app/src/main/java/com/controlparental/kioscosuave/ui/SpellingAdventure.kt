@@ -1,7 +1,7 @@
 package com.controlparental.kioscosuave.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+import android.util.Log
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,15 +18,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.controlparental.kioscosuave.SpellingLetters
+import com.controlparental.kioscosuave.SpellingAudio
+import com.controlparental.kioscosuave.EducationalImages
+import com.controlparental.kioscosuave.BuildConfig
 import com.controlparental.kioscosuave.TtsManager
 
 private val adventureInk = Color(0xFF283E4D)
@@ -39,7 +43,6 @@ internal fun SpellingAdventure(
     word: String,
     options: List<String>,
     building: Boolean,
-    selectedAnswer: String?,
     answer: String,
     result: Boolean?,
     imageRes: Int?,
@@ -49,25 +52,29 @@ internal fun SpellingAdventure(
     val m = LocalMetrics.current
     val ctx = LocalContext.current
     val round = remember(roundKey) { SpellingAdventureRound(word, question, options, building) }
-    // The cast changes independently of the answer, without changing letter identities.
-    val companions = remember(roundKey) { AdventureCompanion.entries.shuffled() }
     val selected = remember(roundKey) { mutableStateListOf<Int>() }
+    DisposableEffect(Unit) { onDispose { SpellingAudio.stop() } }
+    LaunchedEffect(result) { if (result != null) SpellingAudio.stop() }
     val scroll = rememberScrollState()
     LaunchedEffect(roundKey) {
+        SpellingAudio.stop()
         scroll.scrollTo(0)
-        TtsManager.speak(ctx, round.speech, english = true)
+        TtsManager.speak(ctx, round.speech, english = true, requireLanguage = true)
     }
-    fun choose(index: Int) {
-        if (result != null) return
+    val choose: (Int, String) -> Unit = choose@{ index, label ->
+        if (result != null || round.choices.getOrNull(index) != label) return@choose
         if (building) {
-            if (index in selected || selected.size >= word.length) return
+            if (index in selected || selected.size >= word.length) return@choose
             selected.add(index)
-            TtsManager.speak(ctx, SpellingLetters.letterName(round.choices[index].single()), english = true)
         } else {
             selected.clear()
             selected.add(index)
         }
         onSelection(round.selection(selected))
+        if (BuildConfig.DEBUG) Log.d("WordQuestAudio", "Tile ${index + 1} plays $label")
+        val letter = label.singleOrNull()?.takeIf { it.isLetter() }
+        if (letter != null) SpellingAudio.play(ctx, letter)
+        else SpellingAudio.playWord(ctx, label)
     }
 
     Box(modifier.clip(RoundedCornerShape(m.corner.dp))) {
@@ -75,11 +82,14 @@ internal fun SpellingAdventure(
         // Short landscape screens split the clue and the team; either column can scroll.
         if (m.mode == LayoutMode.TWO_PANE) {
             Row(Modifier.fillMaxSize().padding(m.cardPad.dp), horizontalArrangement = Arrangement.spacedBy(m.sectionGap.dp)) {
-                Column(Modifier.weight(0.34f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                    AdventureClue(round, imageRes, result)
+                BoxWithConstraints(Modifier.weight(0.40f).fillMaxHeight()) {
+                    val pictureSize = minOf(maxWidth, maxHeight * 0.60f, 260.dp)
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        AdventureClue(round, imageRes, result, pictureSize)
+                    }
                 }
-                Column(Modifier.weight(0.66f).fillMaxHeight().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AdventurePlayArea(round, companions, selected, selectedAnswer, answer, result, ::choose) {
+                Column(Modifier.weight(0.60f).fillMaxHeight().verticalScroll(scroll), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AdventurePlayArea(round, selected, answer, result, choose) {
                         if (selected.isNotEmpty()) {
                             selected.removeAt(selected.lastIndex)
                             onSelection(round.selection(selected))
@@ -89,9 +99,9 @@ internal fun SpellingAdventure(
             }
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(m.cardPad.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                AdventureClue(round, imageRes, result)
+                AdventureClue(round, imageRes, result, 220.dp)
                 Spacer(Modifier.height(m.sectionGap.dp))
-                AdventurePlayArea(round, companions, selected, selectedAnswer, answer, result, ::choose) {
+                AdventurePlayArea(round, selected, answer, result, choose) {
                     if (selected.isNotEmpty()) {
                         selected.removeAt(selected.lastIndex)
                         onSelection(round.selection(selected))
@@ -103,20 +113,34 @@ internal fun SpellingAdventure(
 }
 
 @Composable
-private fun AdventureClue(round: SpellingAdventureRound, imageRes: Int?, result: Boolean?) {
+private fun AdventureClue(round: SpellingAdventureRound, imageRes: Int?, result: Boolean?, pictureSize: Dp) {
     val m = LocalMetrics.current
     val ctx = LocalContext.current
+    val generated by key(round.word, imageRes) {
+        produceState<android.graphics.Bitmap?>(null) {
+            if (imageRes == null) value = EducationalImages.load(ctx.applicationContext, round.word)
+        }
+    }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(m.itemGap.dp)) {
         Text("WORD QUEST", color = adventureInk, fontSize = m.stageTitle.sp, fontWeight = FontWeight.ExtraBold)
-        Text("A little adventure. A new word.", color = adventureInk, fontSize = m.statusLine.sp, textAlign = TextAlign.Center)
+        val picture = Modifier.size(pictureSize).clip(RoundedCornerShape(m.corner.dp)).background(Color.White)
         if (imageRes != null) {
             Image(painterResource(imageRes), contentDescription = "Picture clue. Listen to hear the word.",
-                modifier = Modifier.size((m.minTouch * 1.65f).dp).clip(RoundedCornerShape(m.corner.dp)).background(Color.White))
+                modifier = picture)
+        } else {
+            generated?.let {
+                Image(it.asImageBitmap(), contentDescription = "Picture clue",
+                    modifier = picture)
+            }
         }
         Text(round.prompt, color = adventureInk, fontSize = m.instruction.sp, lineHeight = m.lineHeight(m.instruction).sp,
             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         FilledTonalButton(
-            onClick = { TtsManager.speak(ctx, if (result == null) round.speech else SpellingLetters.reviewSpeech(round.word), english = true) },
+            onClick = {
+                SpellingAudio.stop()
+                TtsManager.speak(ctx, if (result == null) round.speech else SpellingLetters.reviewSpeech(round.word),
+                    english = true, requireLanguage = true)
+            },
             modifier = Modifier.heightIn(min = m.minTouch.dp),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color(0xFFFFD76A), contentColor = adventureInk)
         ) {
@@ -131,12 +155,10 @@ private fun AdventureClue(round: SpellingAdventureRound, imageRes: Int?, result:
 @Composable
 private fun AdventurePlayArea(
     round: SpellingAdventureRound,
-    companions: List<AdventureCompanion>,
     selected: List<Int>,
-    selectedAnswer: String?,
     answer: String,
     result: Boolean?,
-    onChoose: (Int) -> Unit,
+    onChoose: (Int, String) -> Unit,
     onUndo: () -> Unit
 ) {
     val m = LocalMetrics.current
@@ -162,15 +184,20 @@ private fun AdventurePlayArea(
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth.value >= m.minTouch * 7) 4 else 2
-        val cellWidth = ((maxWidth.value - m.itemGap * (columns - 1)) / columns).dp
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(m.itemGap.dp), verticalArrangement = Arrangement.spacedBy(m.itemGap.dp)) {
-            round.choices.forEachIndexed { index, choice ->
-                val chosen = index in selected
-                val correctChoice = result != null && !round.building && choice == answer
-                CompanionChoice(choice, companions[index % companions.size], chosen, correctChoice || (result == true && chosen),
-                    enabled = result == null && (!round.building || (!chosen && selected.size < round.word.length)),
-                    modifier = Modifier.width(cellWidth), onClick = { onChoose(index) })
+        val columns = if (maxWidth.value >= m.minTouch * 5) 4 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(m.itemGap.dp)) {
+            round.choices.indices.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(m.itemGap.dp)) {
+                    row.forEach { index ->
+                        val choice = round.choices[index]
+                        val chosen = index in selected
+                        val correctChoice = result != null && !round.building && choice == answer
+                        SpellingTile(choice, chosen, correctChoice || (result == true && chosen),
+                            enabled = result == null && (!round.building || (!chosen && selected.size < round.word.length)),
+                            modifier = Modifier.weight(1f), onClick = { onChoose(index, choice) })
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
     }
@@ -179,7 +206,11 @@ private fun AdventurePlayArea(
         when (result) {
             true -> "Great job!  ${round.word}"
             false -> "Let's learn it: ${if (round.building) round.word else answer}"
-            null -> if (!selectedAnswer.isNullOrEmpty()) "Ready? Tap Continue to check." else "Choose a friend${if (round.building) " for each letter" else ""}."
+            null -> when {
+                selected.size == if (round.building) round.word.length else 1 -> "Tap Continue to check."
+                round.building -> "Tap the letters in order."
+                else -> "Tap an answer."
+            }
         },
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         color = adventureInk, fontSize = m.feedback.sp, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold
@@ -191,30 +222,19 @@ private fun AdventurePlayArea(
 }
 
 @Composable
-private fun CompanionChoice(label: String, companion: AdventureCompanion, chosen: Boolean, celebrate: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun SpellingTile(label: String, chosen: Boolean, celebrate: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val m = LocalMetrics.current
-    val jump = remember { Animatable(0f) }
-    LaunchedEffect(chosen, celebrate) {
-        if (chosen || celebrate) {
-            jump.animateTo(-m.itemGap, tween(180))
-            jump.animateTo(0f, tween(240))
-        } else jump.snapTo(0f)
-    }
-    Column(
-        modifier.clip(RoundedCornerShape(m.corner.dp))
-            .background(if (chosen || celebrate) Color(0xFFFFF1BB) else Color.White.copy(alpha = 0.88f))
+    Box(
+        modifier.heightIn(min = (m.minTouch * 1.65f).dp).clip(RoundedCornerShape(m.corner.dp))
+            .background(if (chosen || celebrate) Color(0xFFFFF1BB) else Color.White)
             .border(if (chosen || celebrate) 3.dp else 1.dp, if (celebrate) Color(0xFF297B48) else if (chosen) adventureInk else Color(0xFFD4E1CD), RoundedCornerShape(m.corner.dp))
             .selectable(selected = chosen, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "${companion.label}: $label"; if (celebrate) stateDescription = "Correct" }
+            .semantics { if (celebrate) stateDescription = "Correct" }
             .padding((m.itemGap / 2).dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.fillMaxWidth().height((m.minTouch * 1.65f).dp).graphicsLayer { translationY = jump.value.dp.toPx() }, contentAlignment = Alignment.Center) {
-            CompanionDrawing(companion, celebrate, Modifier.fillMaxHeight().aspectRatio(1.2f))
-        }
-        Surface(color = if (chosen || celebrate) Color(0xFFFFD76A) else Color(0xFFEAF1F6), shape = RoundedCornerShape((m.corner / 2).dp)) {
-            Text(if (celebrate) "✓ $label" else label, color = adventureInk, fontSize = m.option.sp, fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = (m.itemGap / 2).dp))
-        }
+        Text(if (celebrate) "✓ $label" else label, color = adventureInk,
+            fontSize = (if (label.length == 1) m.option * 1.75f else m.option).sp,
+            fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
     }
 }

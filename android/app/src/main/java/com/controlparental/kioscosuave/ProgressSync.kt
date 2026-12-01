@@ -9,6 +9,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.MetadataChanges
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -180,15 +181,23 @@ object ProgressSync {
     }
 
     /**
-     * Descarga el refuerzo de ortografía activo desde las guías del padre.
+     * Observa el refuerzo de ortografía activo desde las guías del padre.
      * La red nunca bloquea el reto: ante cualquier fallo se conserva la última
      * instrucción guardada localmente.
      */
-    fun refreshEnglishFocus(ctx: Context, onResult: (EnglishFocus?) -> Unit) {
-        val cached = EnglishFocusStore.load(ctx)
+    fun observeEnglishFocus(ctx: Context, onResult: (EnglishFocus?) -> Unit): () -> Unit {
+        var registration: ListenerRegistration? = null
+        var closed = false
         withAuth {
-            childDoc(ctx).collection("guides").get()
-                .addOnSuccessListener { docs ->
+            if (closed) return@withAuth
+            registration = childDoc(ctx).collection("guides")
+                .addSnapshotListener(MetadataChanges.INCLUDE) { docs, error ->
+                    if (closed) return@addSnapshotListener
+                    if (error != null) {
+                        Log.w(TAG, "observeEnglishFocus: ${error.message}")
+                        return@addSnapshotListener
+                    }
+                    if (docs == null || docs.metadata.isFromCache) return@addSnapshotListener
                     val focus = docs.documents.asSequence()
                         .filter { it.getString("subject") == "ENGLISH" }
                         .filter { it.getBoolean("paused") != true }
@@ -217,10 +226,10 @@ object ProgressSync {
                     EnglishFocusStore.save(ctx, focus)
                     onResult(focus)
                 }
-                .addOnFailureListener {
-                    Log.w(TAG, "refreshEnglishFocus: ${it.message}")
-                    onResult(cached)
-                }
+        }
+        return {
+            closed = true
+            registration?.remove()
         }
     }
 
@@ -301,6 +310,33 @@ object ProgressSync {
                 mapOf("unlockedAt" to FieldValue.serverTimestamp()),
                 SetOptions.merge()
             ).addOnFailureListener { Log.w(TAG, "reportUnlocked: ${it.message}") }
+        }
+    }
+
+    /**
+     * Estado de las protecciones del kiosco, en el documento del DÍA.
+     *
+     * Va en `days/{hoy}` y no en la raíz del perfil a propósito: las reglas de
+     * Firestore ya permiten a la tablet escribir ahí, así que no hace falta
+     * desplegar reglas nuevas. Que falte `health` en el día de hoy es también
+     * una señal: la tablet no ha reportado (apagada, modo seguro o sin Trivium).
+     */
+    fun reportHealth(ctx: Context, status: KioskGuardRules.HealthStatus) {
+        withAuth {
+            dayDoc(ctx).set(
+                mapOf(
+                    "health" to mapOf(
+                        "armed" to status.armed,
+                        "isHome" to status.isHome,
+                        "accessibility" to status.accessibility,
+                        "deviceAdmin" to status.deviceAdmin,
+                        "locked" to status.locked,
+                        "issues" to status.issues(),
+                        "checkedAt" to FieldValue.serverTimestamp()
+                    )
+                ),
+                SetOptions.merge()
+            ).addOnFailureListener { Log.w(TAG, "reportHealth: ${it.message}") }
         }
     }
 

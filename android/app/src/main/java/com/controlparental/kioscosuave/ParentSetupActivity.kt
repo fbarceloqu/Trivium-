@@ -1,6 +1,11 @@
 package com.controlparental.kioscosuave
 
+import android.app.admin.DevicePolicyManager
+import android.app.role.RoleManager
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +29,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +46,14 @@ import com.controlparental.kioscosuave.ui.KioscoTheme
  */
 class ParentSetupActivity : ComponentActivity() {
 
+    // Se incrementa al volver de Ajustes para releer el estado de las protecciones.
+    private val resumeTick = mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -48,11 +62,20 @@ class ParentSetupActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    var authenticated by remember { mutableStateOf(!ProfileStore.hasPin(this)) }
+                    var authenticated by remember {
+                        // Sin PIN todavía (primera configuración): el padre está
+                        // aquí y necesita Ajustes para activar las protecciones.
+                        mutableStateOf(!ProfileStore.hasPin(this).also { if (!it) ProfileStore.allowMaintenance(this) })
+                    }
                     if (authenticated) {
                         SetupForm()
                     } else {
-                        PinGate(onSuccess = { authenticated = true })
+                        PinGate(onSuccess = {
+                            // Con el PIN correcto, unos minutos sin guardián para
+                            // que el padre pueda ir a Ajustes.
+                            ProfileStore.allowMaintenance(this)
+                            authenticated = true
+                        })
                     }
                 }
             }
@@ -159,7 +182,15 @@ class ParentSetupActivity : ComponentActivity() {
             )
             Spacer(Modifier.height(16.dp))
 
+            ProtectionsCard()
+            Spacer(Modifier.height(16.dp))
+
             SwitchRow("Bloquear Ajustes del sistema", blockSettings) { blockSettings = it }
+            Text(
+                "Incluye las pantallas que sirven para desactivar Trivium (app de inicio, accesibilidad, " +
+                    "información de la app, desinstalar, fecha y hora), también con el día desbloqueado.",
+                style = MaterialTheme.typography.bodySmall
+            )
             SwitchRow("Permitir llamadas de emergencia", emergencyCalls) { emergencyCalls = it }
 
             Spacer(Modifier.height(12.dp))
@@ -203,12 +234,94 @@ class ParentSetupActivity : ComponentActivity() {
                                 )
                             }
                             KioskForegroundService.start(ctx)
+                            KioskHealth.report(ctx, force = true)
+                            // El mantenimiento termina al guardar: el guardián
+                            // vuelve a vigilar de inmediato.
+                            ProfileStore.endMaintenance(ctx)
                             finish()
                         }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Guardar y activar kiosco") }
+        }
+    }
+
+    /**
+     * Estado de las protecciones, con un botón para arreglar cada una.
+     *
+     * Existe porque tras reinstalar la app (10-nov) Android quitó a Trivium como
+     * app de inicio y apagó su accesibilidad, y nada lo hacía visible.
+     */
+    @Composable
+    private fun ProtectionsCard() {
+        val ctx = this
+        val tick = resumeTick.intValue
+        val status = remember(tick) { KioskHealth.check(ctx) }
+        val ok = MaterialTheme.colorScheme.secondary
+        val bad = MaterialTheme.colorScheme.error
+
+        Text("Protecciones del kiosco", style = MaterialTheme.typography.titleMedium)
+        Text(
+            if (status.armed) "El kiosco está armado." else "⚠️ El kiosco NO retiene la tablet hasta que corrijas lo marcado.",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (status.armed) ok else bad
+        )
+        Spacer(Modifier.height(8.dp))
+
+        @Composable
+        fun Item(done: Boolean, label: String, action: String, onFix: () -> Unit) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Text(
+                    (if (done) "✓ " else "✗ ") + label,
+                    color = if (done) ok else bad,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!done) OutlinedButton(onClick = onFix) { Text(action) }
+            }
+        }
+
+        Item(status.isHome, "Trivium es la app de inicio", "Elegir") { openHomeChooser() }
+        Item(status.accessibility, "Servicio de accesibilidad encendido", "Abrir") {
+            startSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        Item(status.deviceAdmin, "Administrador de dispositivo (dificulta desinstalar)", "Activar") {
+            startSafely(Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, KioskDeviceAdminReceiver.componentName(ctx))
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "Evita que Trivium se desinstale sin desactivar antes este permiso."
+                )
+            })
+        }
+        OutlinedButton(
+            onClick = { startSafely(Intent(Settings.ACTION_SETTINGS)) },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+        ) { Text("Abrir Ajustes del sistema (15 min sin bloqueo)") }
+    }
+
+    private fun openHomeChooser() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
+                startSafely(roles.createRequestRoleIntent(RoleManager.ROLE_HOME))
+                return
+            }
+        }
+        startSafely(Intent(Settings.ACTION_HOME_SETTINGS))
+    }
+
+    private fun startSafely(intent: Intent) {
+        ProfileStore.allowMaintenance(this)
+        try {
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
         }
     }
 

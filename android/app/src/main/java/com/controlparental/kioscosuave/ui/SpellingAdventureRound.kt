@@ -12,7 +12,7 @@ internal class SpellingAdventureRound(
     val missingLetter = question.startsWith("_")
     private val choosingWord = !building && options.any { it.length > 1 }
     val prompt = when {
-        building -> "Build the word with your team."
+        building -> "Build the word."
         missingLetter -> "Find the missing letter."
         choosingWord -> "Which word starts with ${word.first().uppercaseChar()}?"
         else -> "Which letter starts the word?"

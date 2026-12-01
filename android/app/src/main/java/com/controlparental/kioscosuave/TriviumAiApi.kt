@@ -7,6 +7,7 @@ import android.util.Log
 import com.controlparental.kioscosuave.curriculum.NarrativeRequest
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctions
+import java.util.concurrent.TimeUnit
 
 /**
  * Cliente de las callable Functions de Trivium. No contiene claves Gemini.
@@ -17,6 +18,16 @@ object TriviumAiApi {
     private const val TAG = "TriviumAiApi"
     private val main = Handler(Looper.getMainLooper())
     private val functions by lazy { FirebaseFunctions.getInstance("us-central1") }
+
+    fun educationalImage(ctx: Context, concept: String, onResult: (String?) -> Unit) = withAuth(
+        onReady = {
+            functions.getHttpsCallable("getEducationalImage").withTimeout(95, TimeUnit.SECONDS)
+                .call(mapOf("childId" to ProgressSync.childId(ctx), "concept" to concept, "format" to "inline"))
+                .addOnSuccessListener { onResult((it.data as? Map<*, *>)?.get("imageBase64") as? String) }
+                .addOnFailureListener { onResult(null) }
+        },
+        onFailure = { onResult(null) }
+    )
 
     data class SummaryEval(
         val approved: Boolean,

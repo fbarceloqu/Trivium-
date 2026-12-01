@@ -24,6 +24,7 @@ object ProfileStore {
     private const val KEY_BLOCK_SETTINGS = "block_settings"
     private const val KEY_EMERGENCY_CALLS = "emergency_calls"
     private const val KEY_CLOUD_CHILD_ID = "cloud_child_id"
+    private const val KEY_MAINTENANCE_UNTIL = "maintenance_until"
 
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -76,6 +77,24 @@ object ProfileStore {
 
     fun blockSettings(ctx: Context): Boolean =
         prefs(ctx).getBoolean(KEY_BLOCK_SETTINGS, true)
+
+    /**
+     * Ventana de mantenimiento: tras escribir el PIN, el padre puede usar
+     * Ajustes unos minutos sin que el guardián lo saque (por ejemplo, para
+     * elegir la app de inicio o activar el administrador de dispositivo).
+     */
+    fun allowMaintenance(ctx: Context, minutes: Int = 15) {
+        prefs(ctx).edit()
+            .putLong(KEY_MAINTENANCE_UNTIL, System.currentTimeMillis() + minutes * 60_000L)
+            .apply()
+    }
+
+    fun endMaintenance(ctx: Context) {
+        prefs(ctx).edit().remove(KEY_MAINTENANCE_UNTIL).apply()
+    }
+
+    fun inMaintenance(ctx: Context): Boolean =
+        System.currentTimeMillis() < prefs(ctx).getLong(KEY_MAINTENANCE_UNTIL, 0L)
 
     fun emergencyCalls(ctx: Context): Boolean =
         prefs(ctx).getBoolean(KEY_EMERGENCY_CALLS, true)

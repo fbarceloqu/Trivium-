@@ -37,9 +37,14 @@ class KioskDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onEnabled(context: Context, intent: android.content.Intent) {
         Log.i(TAG, "Device Admin habilitado.")
+        KioskHealth.report(context, force = true)
     }
 
     override fun onDisabled(context: Context, intent: android.content.Intent) {
         Log.i(TAG, "Device Admin deshabilitado.")
+        KioskHealth.report(context, force = true)
     }
+
+    override fun onDisableRequested(context: Context, intent: android.content.Intent): CharSequence =
+        "Si desactivas esto, Trivium podrá desinstalarse y se avisará a tus padres en el panel."
 }

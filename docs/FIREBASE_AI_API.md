@@ -9,7 +9,7 @@ panel no deben llevar claves Gemini cuando esta API esté en producción.
   Ciencias, etc.
 - `generateExercise`: ejercicio contextualizado y variado.
 - `evaluateSummary`: evaluación segura de una respuesta abierta.
-- `getEducationalImage`: consulta una imagen educativa ya almacenada.
+- `getEducationalImage`: recupera la ilustración de vocabulario o la genera con Gemini.
 
 Todas son [callable functions](https://firebase.google.com/docs/functions/callable):
 requieren Firebase Auth y validan que padre/alumno corresponda al `childId`.
@@ -37,10 +37,16 @@ Pega cada clave únicamente cuando la CLI lo solicite. No las pongas en
 
 ## Imágenes
 
-`getEducationalImage` ya define el contrato y conserva la prioridad correcta:
-imagen en caché → imagen incluida en APK → emoji. Generar imágenes nuevas y
-guardarlas requiere activar Firebase Storage; se deja deshabilitado hasta que el
-proyecto esté listo para usar Storage y controlar su presupuesto.
+`Word Quest` usa primero los recursos incluidos en el APK y las ilustraciones
+que la tablet ya guardó. Si falta una ilustración y hay conexión, solicita
+`getEducationalImage` con `format: "inline"`. El ejercicio puede continuar
+mientras llega la imagen. El cliente guarda una copia para usarla sin conexión.
+
+La función autentica el perfil y usa el bucket de Firebase Storage del proyecto
+para reutilizar las imágenes. Si no existe el objeto, llama a
+`gemini-2.5-flash-image` con la clave de facturación configurada en el servidor.
+La cuenta de servicio necesita permisos de lectura y escritura en ese bucket.
+La función entrega los bytes a la tablet autenticada, sin publicar el objeto.
 
 ## Siguiente integración
 

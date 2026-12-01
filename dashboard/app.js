@@ -67,6 +67,29 @@ const fmtTime = (ts) =>
 const fmtDateTime = (ts) =>
   ts?.toDate ? ts.toDate().toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" }) : "—";
 
+// Estado de las protecciones del kiosco que reporta la tablet en days/{hoy}.health.
+// La tablet confirma cada ~15 min con la pantalla encendida; si pasa más de una
+// hora sin señal se avisa, pero en ámbar: también ocurre con la tablet apagada.
+// Rojo solo cuando la propia tablet dice que algo está desactivado.
+const HEALTH_STALE_MS = 60 * 60 * 1000;
+function kioskHealth(day) {
+  const h = day?.health;
+  if (!h?.checkedAt?.toDate) {
+    return { level: "warn", text: "⚠️ Sin señal del kiosco hoy (apagada, en modo seguro o Trivium desactivado)" };
+  }
+  const when = fmtTime(h.checkedAt);
+  if (h.armed === false) {
+    const issues = (h.issues ?? []).filter((i) => !/administrador/i.test(i));
+    return { level: "bad", text: `🚨 Kiosco desactivado (${when}): ${issues.join(" · ") || "revisa la tablet"}` };
+  }
+  const age = Date.now() - h.checkedAt.toDate().getTime();
+  if (age > HEALTH_STALE_MS) {
+    return { level: "warn", text: `⚠️ Última señal del kiosco a las ${when}` };
+  }
+  const admin = h.deviceAdmin === false ? " · sin administrador de dispositivo" : "";
+  return { level: "ok", text: `🛡️ Kiosco activo (revisado ${when})${admin}` };
+}
+
 // --- Sesión ---
 onAuthStateChanged(auth, (user) => {
   if (user && !user.isAnonymous && ALLOWED_PARENT_EMAILS.includes(user.email)) {
@@ -239,6 +262,7 @@ async function showChildren() {
     const unlocked = !!d?.unlockedAt;
     const stat = (s) => (s ? `${s.correct ?? 0}/${s.attempts ?? 0}` : "—");
     const evas = d?.evasions?.count ?? 0;
+    const health = kioskHealth(d);
     // En 1º de primaria la tercera etapa es spelling de la B, no lectura.
     const third = c.grade === "PREESCOLAR"
       ? `Spelling: ${stat(d?.spelling)}`
@@ -252,6 +276,7 @@ async function showChildren() {
       <div class="status ${unlocked ? "unlocked" : "locked"}">
         ${unlocked ? `🔓 Desbloqueada hoy a las ${escapeHtml(fmtTime(d.unlockedAt))}` : "🔒 Tareas pendientes hoy"}
       </div>
+      <div class="health ${health.level}">${escapeHtml(health.text)}</div>
       <div class="chips">
         <span class="chip">Mate: ${escapeHtml(stat(d?.math))}</span>
         <span class="chip">Inglés: ${escapeHtml(stat(d?.english))}</span>

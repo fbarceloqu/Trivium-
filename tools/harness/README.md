@@ -18,6 +18,8 @@ código no cumplía.
 | `MathOptionsTest` | Distractores de matemáticas: audita 41,600 ejercicios y falla si la respuesta se puede adivinar por magnitud, por ser la única entera o decimal, por opciones equivalentes (0.5 y 1/2) o por cantidades imposibles (5.4 galletas). Con el argumento `audit` solo informa |
 | `EnglishGuideTest` | Inglés: cada una de las 17 unidades tiene su guía, cada ejercicio recibe la de su tema (no la general de tiempos verbales), y la guía no contiene la oración resuelta ni la palabra que se pregunta |
 | `PrimaryMathOptionsTest` | La misma revisión de distractores sobre 18,000 ejercicios de 1º y primaria |
+| `KioskGuardTest` | Guardián del kiosco: qué pantallas de Ajustes se cierran (app de inicio, accesibilidad, info de Trivium, desinstalar, fecha y hora), que el resto de Ajustes siga libre, y cuándo se reporta el estado de las protecciones al panel |
+| `VarietyTest` | Mate e Inglés con 20 por etapa: simula sesiones completas y exige cero preguntas repetidas; el repaso de inglés sale del mismo nivel y después de agotar la lección del día |
 | `MetricsTest` | Las dos tablets reales × 2 orientaciones × 2 densidades: nada se desborda |
 
 ## Por qué están aquí y no en `src/test/`

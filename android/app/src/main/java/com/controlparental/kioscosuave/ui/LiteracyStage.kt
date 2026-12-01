@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +88,8 @@ import com.controlparental.kioscosuave.curriculum.LiteracySession
  *    la cuenta como error.
  */
 private const val WINDOW = 10
-private val literacyAccent = Color(0xFFF59E0B)
+private val literacyAccent: Color
+    @Composable get() = if (LocalBrightExercises.current) MaterialTheme.colorScheme.tertiary else Color(0xFFF59E0B)
 
 @Composable
 internal fun LiteracyStage(nextLabel: String, onDone: () -> Unit) {
@@ -123,6 +125,8 @@ internal fun LiteracyStage(nextLabel: String, onDone: () -> Unit) {
     // cambio la palabra del dibujo NO se dice cuando hay que reconocerla
     // escrita, porque eso sería responder por él.
     LaunchedEffect(round) {
+        withFrameNanos { }
+        withFrameNanos { }
         if (result == null && !passed) TtsManager.speak(ctx, introSpeech(activity))
     }
 
