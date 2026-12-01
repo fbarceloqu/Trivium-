@@ -28,7 +28,12 @@ fun main() {
         Triple(settings, listOf("Fecha y hora", "Fecha y hora automáticas", "Establecer fecha"), Reason.DATE_TIME),
         Triple(settings, listOf("Date & time", "Automatic date and time"), Reason.DATE_TIME),
         Triple(settings, listOf("Buscar", "KIOSCO SUAVE"), Reason.APP),              // búsqueda en Ajustes
-        Triple(settings, listOf("trivium"), Reason.APP)
+        Triple(settings, listOf("trivium"), Reason.APP),
+        // Restablecer: devuelve la app de inicio a Samsung o apaga la accesibilidad.
+        Triple(settings, listOf("¿Restablecer preferencias de aplicaciones?", "Se restablecerán todas las preferencias de:", "Restablecer"), Reason.RESET),
+        Triple(settings, listOf("Restablecer todos los ajustes", "Se restablecerán todos los ajustes de la tablet"), Reason.RESET),
+        Triple(settings, listOf("Restablecer valores de fábrica", "Se borrarán todos los datos"), Reason.RESET),
+        Triple(settings, listOf("Reset app preferences?"), Reason.RESET)
     )
     blocked.forEach { (pkg, texts, expected) ->
         check(R.blockReason(pkg, texts) == expected, "no bloquea $pkg $texts (esperado $expected)")
@@ -40,6 +45,9 @@ fun main() {
         settings to listOf("Administración general", "Idioma", "Teclado", "Fecha y hora"),   // renglón, no la pantalla
         settings to listOf("Wi-Fi", "Casa", "Conectado"),
         settings to listOf("Detalles de USB", "Transferir archivos"),
+        // El menú «Restablecer» y la sección donde aparece siguen libres.
+        settings to listOf("Administración general", "Restablecer", "Actualización de software"),
+        settings to listOf("Restablecer", "Restablecer ajustes de red", "Restablecer configuración de accesibilidad"),
         "com.samsung.accessibility" to listOf("Accesibilidad", "Mejoras de visibilidad", "Mejoras auditivas"),
         // Las apps normales nunca se bloquean, digan lo que digan.
         "com.google.android.youtube" to listOf("Kiosco Suave: cómo funciona"),

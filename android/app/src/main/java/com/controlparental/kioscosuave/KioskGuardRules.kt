@@ -46,13 +46,28 @@ object KioskGuardRules {
         "automatic date and time", "set date", "establecer fecha"
     )
 
+    /**
+     * Restablecer: «preferencias de aplicaciones» devuelve la app de inicio a la
+     * de Samsung; «todos los ajustes» puede apagar la accesibilidad; «valores de
+     * fábrica» borra la tablet. Son los títulos de los diálogos y pantallas de
+     * confirmación, no el renglón «Restablecer» del menú.
+     */
+    private val RESET_MARKERS = listOf(
+        "restablecer preferencias de aplicaciones", "restablecer las preferencias de aplicaciones",
+        "reset app preferences",
+        "restablecer todos los ajustes", "reset all settings",
+        "restablecer valores de fabrica", "restablecer datos de fabrica", "factory data reset"
+    )
+
     enum class Reason(val code: String, val label: String) {
         /** Cualquier pantalla del sistema que muestre a Trivium: info de la app
          *  (forzar detención, desinstalar), su servicio de accesibilidad, su
          *  administrador, la elección de app de inicio o el diálogo de desinstalar. */
         APP("app", "ajustes de Trivium"),
         /** Cambiar la fecha a un día ya desbloqueado engaña al kiosco. */
-        DATE_TIME("fecha", "fecha y hora")
+        DATE_TIME("fecha", "fecha y hora"),
+        /** Restablecer preferencias, ajustes o valores de fábrica. */
+        RESET("restablecer", "restablecer")
     }
 
     fun normalize(s: String): String =
@@ -72,6 +87,8 @@ object KioskGuardRules {
         if (shown.any { t -> labels.any { it in t } }) return Reason.APP
         if (packageName == "com.android.settings" && shown.any { t -> DATE_TIME_MARKERS.any { it in t } })
             return Reason.DATE_TIME
+        if (packageName == "com.android.settings" && shown.any { t -> RESET_MARKERS.any { it in t } })
+            return Reason.RESET
         return null
     }
 
