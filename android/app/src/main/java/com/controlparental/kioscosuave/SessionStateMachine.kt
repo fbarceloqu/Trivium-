@@ -33,6 +33,16 @@ object SessionStateMachine {
             .apply()
     }
 
+    private const val KEY_LAST_ORDER = "last_parent_order"
+
+    /** Última orden del panel ya aplicada (ver [ParentOrders]). */
+    fun lastParentOrder(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST_ORDER, null)
+
+    fun markParentOrderApplied(ctx: Context, key: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LAST_ORDER, key).apply()
+    }
+
     /** Re-bloquea (fin de sesión / downtime iniciado por el padre). */
     fun setLocked(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

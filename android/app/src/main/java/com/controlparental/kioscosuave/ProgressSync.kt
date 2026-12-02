@@ -54,8 +54,16 @@ object ProgressSync {
             parentControlListener = childDoc(ctx).addSnapshotListener { snap, error ->
                 if (error != null || snap == null || !snap.exists()) return@addSnapshotListener
                 val control = snap.get("parentOverride") as? Map<*, *> ?: return@addSnapshotListener
-                if (control["date"] != today()) return@addSnapshotListener
-                when (control["action"] as? String) {
+                val date = control["date"] as? String
+                val action = control["action"] as? String
+                val at = (control["requestedAt"] as? com.google.firebase.Timestamp)?.toDate()?.time
+                // Cada orden se aplica una sola vez (ver ParentOrders): antes un
+                // «Bloquear ahora» volvía a bloquear cada vez que se regresaba al
+                // kiosco, aunque la niña ya hubiera terminado los retos.
+                val key = ParentOrders.key(date, action, at)
+                if (!ParentOrders.shouldApply(key, date, today(), SessionStateMachine.lastParentOrder(ctx))) return@addSnapshotListener
+                SessionStateMachine.markParentOrderApplied(ctx, key!!)
+                when (action) {
                     "UNLOCK_TODAY" -> onAction(true)
                     "LOCK_TODAY" -> onAction(false)
                 }

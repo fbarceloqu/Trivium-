@@ -119,3 +119,24 @@ object KioskGuardRules {
     fun shouldReport(previous: HealthStatus?, current: HealthStatus, lastReportAt: Long, now: Long): Boolean =
         previous != current || now - lastReportAt >= HEARTBEAT_MS
 }
+
+/**
+ * ÓRDENES DEL PANEL («Desbloquear hoy», «Bloquear ahora»)
+ *
+ * Cada orden se aplica UNA sola vez. Antes la tablet la volvía a aplicar cada
+ * vez que regresaba al kiosco durante todo el día: con un «Bloquear ahora» de
+ * la mañana, la niña terminaba los retos, salía a otra app y al volver quedaba
+ * bloqueada otra vez (1-dic-2026). Ahora, completar los retos después de la
+ * orden gana, y el bloqueo solo sirve para reactivar las tareas una vez.
+ */
+object ParentOrders {
+    /** Identidad de una orden; null si aún no tiene hora del servidor. */
+    fun key(date: String?, action: String?, requestedAtMillis: Long?): String? =
+        if (date == null || action == null || requestedAtMillis == null) null
+        else "$date|$action|$requestedAtMillis"
+
+    /** Se aplica solo si es de hoy y no se había aplicado ya. */
+    fun shouldApply(key: String?, date: String?, today: String, lastApplied: String?): Boolean =
+        key != null && date == today && key != lastApplied
+}
+

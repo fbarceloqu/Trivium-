@@ -77,6 +77,20 @@ fun main() {
     check(R.shouldReport(ok, ok.copy(accessibility = false), 1_000, 1_001), "un cambio se reporta de inmediato")
     check(R.shouldReport(ok, ok.copy(locked = false), 1_000, 1_001), "desbloquear también se reporta")
 
+    println("### 5. Órdenes del panel: una sola vez ###\n")
+    run {
+        val O = com.controlparental.kioscosuave.ParentOrders
+        val today = "2026-12-01"
+        val lock = O.key(today, "LOCK_TODAY", 1_000L)
+        check(O.shouldApply(lock, today, today, null), "una orden nueva de hoy se aplica")
+        // La niña termina los retos y vuelve al kiosco: la misma orden NO se repite.
+        check(!O.shouldApply(lock, today, today, lock), "la misma orden no se vuelve a aplicar (rebloqueo del 1-dic)")
+        val again = O.key(today, "LOCK_TODAY", 2_000L)
+        check(O.shouldApply(again, today, today, lock), "un segundo «Bloquear ahora» del padre sí se aplica")
+        check(!O.shouldApply(O.key("2026-11-30", "UNLOCK_TODAY", 5L), "2026-11-30", today, null), "una orden de otro día se ignora")
+        check(O.key(today, "LOCK_TODAY", null) == null && !O.shouldApply(null, today, today, null), "sin hora del servidor todavía, se espera")
+    }
+
     println(if (fallas == 0) "PASS: guardián del kiosco (pantallas bloqueadas, Ajustes libres, estado y latido)."
             else "\n$fallas FALLAS")
     if (fallas != 0) exitProcess(1)
