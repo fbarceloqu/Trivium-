@@ -63,6 +63,15 @@ class KioskAccessibilityService : AccessibilityService() {
         imePackages = keyboardPackages()
         Log.d(TAG, "Watchdog conectado. Teclados excluidos: $imePackages")
         KioskHealth.report(applicationContext, force = true)
+        // Tras una actualización (o al reactivar el servicio) puede haber otra
+        // pantalla al frente: Android muestra el escritorio de Samsung mientras
+        // se reinstala el kiosco y ahí se queda, sin un cambio de ventana que
+        // dispare el rebote. Con el día bloqueado, se trae el kiosco de vuelta.
+        val ctx = applicationContext
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (ProfileStore.isConfigured(ctx) && SessionStateMachine.isLocked(ctx) && power.isInteractive) {
+            bounceToLauncher(ctx)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {

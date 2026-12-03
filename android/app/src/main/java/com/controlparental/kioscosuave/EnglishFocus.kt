@@ -157,4 +157,21 @@ object StageProgressStore {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove(key).remove("$key:attempts").apply()
     }
+
+    /** Llave del avance de una etapa en un día: «day:2026-12-02:math». */
+    fun dayKey(day: String, stage: String) = "day:$day:$stage"
+
+    /** Borra el avance de días anteriores (se acumularía para siempre). */
+    fun pruneDays(ctx: Context, today: String) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stale = prefs.all.keys.filter { it.startsWith("day:") && !it.startsWith("day:$today:") }
+        if (stale.isNotEmpty()) prefs.edit().apply { stale.forEach(::remove) }.apply()
+    }
+
+    /** Borra el avance de HOY (el padre reactivó las tareas). */
+    fun clearDay(ctx: Context, today: String) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val keys = prefs.all.keys.filter { it.startsWith("day:$today:") }
+        if (keys.isNotEmpty()) prefs.edit().apply { keys.forEach(::remove) }.apply()
+    }
 }

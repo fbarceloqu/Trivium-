@@ -83,6 +83,7 @@ import com.controlparental.kioscosuave.StageProgressStore
 import com.controlparental.kioscosuave.StageAttempt
 import com.controlparental.kioscosuave.MemoryStore
 import com.controlparental.kioscosuave.SessionVariety
+import com.controlparental.kioscosuave.SessionStateMachine
 import com.controlparental.kioscosuave.TtsManager
 import com.controlparental.kioscosuave.curriculum.Curriculum
 import com.controlparental.kioscosuave.curriculum.ExerciseFormat
@@ -248,8 +249,19 @@ fun KioskScreen(
     var spellingFocus by remember { mutableStateOf(EnglishFocusStore.load(ctx)) }
     // Si se descargó una guía de refuerzo, el reto del día es exclusivamente
     // ese contenido. La caché hace que también arranque así sin conexión.
+    // El avance del día sobrevive a reinicios de la app: la etapa y las
+    // respuestas de Mate e Inglés se guardan por fecha.
+    val today = remember { SessionStateMachine.today() }
+    LaunchedEffect(today) { StageProgressStore.pruneDays(ctx, today) }
     var stage by remember(spellingFocus) {
-        mutableStateOf(if (spellingFocus != null) Stage.ENGLISH else Stage.MATH)
+        mutableStateOf(
+            if (spellingFocus != null) Stage.ENGLISH
+            else SessionStateMachine.savedStage(ctx)?.let { s -> Stage.entries.firstOrNull { it.name == s } } ?: Stage.MATH
+        )
+    }
+    val advanceTo: (Stage) -> Unit = { next ->
+        stage = next
+        if (spellingFocus == null) SessionStateMachine.saveStage(ctx, next.name)
     }
 
     DisposableEffect(ctx, profile) {
@@ -330,6 +342,7 @@ fun KioskScreen(
                                 accent = MaterialTheme.colorScheme.primary,
                                 window = config.mathWindow,
                                 minAnswers = config.mathMinAnswers,
+                                progressKey = StageProgressStore.dayKey(today, "math"),
                                 nextLabel = "Continuar a Inglés",
                                 stageKey = "math",
                                 // Pizarra para hacer operaciones. En 1º no:
@@ -353,7 +366,7 @@ fun KioskScreen(
                                         ProgressSync.reportSkill(ctx, id, session.stateOf(id))
                                     }
                                 },
-                                onDone = { stage = Stage.ENGLISH }
+                                onDone = { advanceTo(Stage.ENGLISH) }
                             )
                         }
                         Stage.ENGLISH -> {
@@ -369,7 +382,8 @@ fun KioskScreen(
                                 accent = MaterialTheme.colorScheme.secondary,
                                 window = if (spellingFocus != null) 10 else config.englishWindow,
                                 correctTarget = spellingFocus?.correctTarget ?: config.englishWindow,
-                                progressKey = spellingFocus?.let { "english_spelling_${it.cacheKey}" },
+                                progressKey = spellingFocus?.let { "english_spelling_${it.cacheKey}" }
+                                    ?: StageProgressStore.dayKey(today, "english"),
                                 nextLabel = if (spellingFocus != null) childText("¡Completar refuerzo!", "Finish practice!") else childText("Continuar a $thirdLabel", "Continue to $thirdLabel"),
                                 stageKey = "english",
                                 initial = {
@@ -394,7 +408,7 @@ fun KioskScreen(
                                 },
                                 onDone = {
                                     if (spellingFocus != null) onAllComplete()
-                                    else stage = Stage.READING
+                                    else advanceTo(Stage.READING)
                                 }
                             )
                         }
